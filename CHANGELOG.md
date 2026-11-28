@@ -2,6 +2,13 @@
 
 All notable changes to the Links Admin Panel and its mobile API.
 
+## 2026-11-28
+
+- Subscriptions now expire automatically: an hourly job marks subscriptions and driver/rider profiles `expired` once their end date passes (previously they stayed `active` until edited by hand).
+- Subscription analytics churn is now per user: the share of users whose subscription ended in the date range and who didn't renew within 7 days. Active, expiring and average-value cards show the current state.
+- Analytics treat a lapsed `active` subscription as expired even before the job runs. Subscription revenue now includes expired subscriptions, not just currently active ones.
+- **Migration:** `20261128000000_expire_subscriptions_cron.sql` adds the job and backfills already-lapsed rows; apply in `links592db`.
+
 ## 2026-10-14
 
 - Rider app can record its own GPS trail during a trip (`POST /api/trips/[id]/rider-locations`, see `docs/api/trip-rider-locations.md`), with clock-skew correction and handling for proxy rides where the rider's phone isn't in the vehicle.

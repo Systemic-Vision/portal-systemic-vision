@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { effectiveRiderSubscriptionStatus } from '@/lib/subscriptions/effective-status'
 import { ChartWrapper } from './chart-wrapper'
 import { BarChart } from './charts/bar-chart'
 import { PieChart } from './charts/pie-chart'
@@ -12,6 +13,8 @@ import { MetricCard } from '@/components/dashboard/metric-card'
 
 type RiderData = {
   subscription_status: string
+  subscription_end_date: string | null
+  trial_end_date: string | null
   rating_average: number
 }
 
@@ -21,13 +24,16 @@ type SubscriptionData = {
 
 async function fetchRiderAnalytics() {
   const supabase = createClient()
+  const nowIso = new Date().toISOString()
 
-  const riders = await fetchAllRows<RiderData>(() =>
+  const rawRiders = await fetchAllRows<RiderData>(() =>
     supabase
       .from('rider_profiles')
-      .select('subscription_status, rating_average')
+      .select('subscription_status, subscription_end_date, trial_end_date, rating_average')
       .order('id', { ascending: true })
   )
+  // Stored status can lag the end date by up to an hour (expiry job), so derive it.
+  const riders = rawRiders.map(r => ({ ...r, subscription_status: effectiveRiderSubscriptionStatus(r) }))
 
   const subscriptions = await fetchAllRows<SubscriptionData>(() =>
     supabase
@@ -35,6 +41,7 @@ async function fetchRiderAnalytics() {
       .select('plan_type')
       .eq('user_role', 'rider')
       .eq('status', 'active')
+      .gt('end_date', nowIso)
       .order('id', { ascending: true })
   )
 

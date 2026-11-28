@@ -39,12 +39,14 @@ async function fetchFinancialAnalytics(dateRange: AnalyticsDateRange) {
   const startDate = dateRange.start?.toISOString()
   const endDate = dateRange.end.toISOString()
 
-  // Subscription revenue
+  // Subscription revenue: every paid subscription, whether still running or
+  // since expired. Filtering on 'active' alone dropped historical revenue as
+  // subscriptions lapsed (and the hourly expiry job now marks them expired).
   const subscriptions = await fetchAllRows<SubscriptionData>(() => {
     let query = supabase
       .from('subscriptions')
       .select('created_at, amount, status')
-      .eq('status', 'active')
+      .in('status', ['active', 'expired'])
       .lte('created_at', endDate)
       .order('created_at', { ascending: true })
     if (startDate) query = query.gte('created_at', startDate)

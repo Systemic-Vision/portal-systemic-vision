@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatGuyana } from '@/lib/guyana-time'
+import { effectiveSubscriptionStatus, RENEWAL_GRACE_DAYS } from '@/lib/subscriptions/effective-status'
 import type { AnalyticsDateRange } from '@/types/analytics-date-range'
 import { ChartWrapper } from './chart-wrapper'
 import { formatCurrency } from '@/lib/format'
@@ -16,72 +17,129 @@ interface SubscriptionAnalyticsProps {
   dateRange: AnalyticsDateRange
 }
 
-type SubscriptionAnalyticsData = {
+type SubscriptionRow = {
+  id: string
+  user_id: string | null
   created_at: string
+  start_date: string
+  end_date: string
   status: string
   amount: number
-  end_date: string
 }
 
-async function fetchSubscriptionAnalytics(dateRange: AnalyticsDateRange) {
-  const supabase = createClient()
-  const startDate = dateRange.start?.toISOString()
-  const endDate = dateRange.end.toISOString()
+const DAY_MS = 24 * 60 * 60 * 1000
 
-  // Subscriptions
-  const subscriptions = await fetchAllRows<SubscriptionAnalyticsData>(() => {
-    let query = supabase
+// Churn needs subscriptions outside the date range (a renewal can be created
+// after the range ends, and a sub ending in range may have been created long
+// before it), so load the whole table and filter client-side.
+async function fetchSubscriptionAnalytics() {
+  const supabase = createClient()
+  const subscriptions = await fetchAllRows<SubscriptionRow>(() =>
+    supabase
       .from('subscriptions')
-      .select('created_at, status, amount, end_date')
-      .lte('created_at', endDate)
+      .select('id, user_id, created_at, start_date, end_date, status, amount')
       .order('created_at', { ascending: true })
-    if (startDate) query = query.gte('created_at', startDate)
-    return query
+      .order('id', { ascending: true })
+  )
+  return { subscriptions }
+}
+
+/**
+ * Churn = users whose subscription ended in the range and who did not start a
+ * new one within RENEWAL_GRACE_DAYS, ÷ users whose subscription ended in the
+ * range. Per user, using each user's last subscription to end in the range.
+ * Ends still inside the grace window are left out until it closes.
+ */
+function computeChurn(subs: SubscriptionRow[], rangeStart: number | null, rangeEnd: number, now: number) {
+  const graceMs = RENEWAL_GRACE_DAYS * DAY_MS
+  const byUser = new Map<string, SubscriptionRow[]>()
+  for (const s of subs) {
+    if (!s.user_id) continue
+    const list = byUser.get(s.user_id) ?? []
+    list.push(s)
+    byUser.set(s.user_id, list)
+  }
+
+  let ended = 0
+  let churned = 0
+  let pending = 0
+  byUser.forEach(list => {
+    const endsInRange = list.filter(s => {
+      const end = new Date(s.end_date).getTime()
+      return end <= Math.min(rangeEnd, now) && (rangeStart === null || end >= rangeStart)
+    })
+    if (endsInRange.length === 0) return
+    const last = endsInRange.reduce((a, b) =>
+      new Date(b.end_date).getTime() > new Date(a.end_date).getTime() ? b : a
+    )
+    const lastEnd = new Date(last.end_date).getTime()
+    const renewed = list.some(s => {
+      if (s.id === last.id || s.status === 'cancelled') return false
+      const start = new Date(s.start_date).getTime()
+      return start > new Date(last.start_date).getTime() && start <= lastEnd + graceMs
+    })
+    if (renewed) {
+      ended++
+    } else if (lastEnd + graceMs > now) {
+      pending++
+    } else {
+      ended++
+      churned++
+    }
   })
 
-  return { subscriptions }
+  return { ended, churned, pending }
 }
 
 export function SubscriptionAnalytics({ dateRange }: SubscriptionAnalyticsProps) {
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['subscription-analytics', dateRange.start?.toISOString() ?? 'all', dateRange.end.toISOString()],
-    queryFn: () => fetchSubscriptionAnalytics(dateRange),
+    queryKey: ['subscription-analytics'],
+    queryFn: fetchSubscriptionAnalytics,
   })
 
-  // Subscription trends (bucketed by Guyana calendar day)
-  const subscriptionTrends: any = {}
-  data?.subscriptions.forEach(sub => {
+  const now = Date.now()
+  const rangeStart = dateRange.start ? dateRange.start.getTime() : null
+  const rangeEnd = dateRange.end.getTime()
+
+  const all = (data?.subscriptions ?? []).map(s => ({
+    ...s,
+    effectiveStatus: effectiveSubscriptionStatus(s.status, s.end_date, now),
+  }))
+
+  const createdInRange = all.filter(s => {
+    const t = new Date(s.created_at).getTime()
+    return t <= rangeEnd && (rangeStart === null || t >= rangeStart)
+  })
+
+  // Subscription trends (bucketed by Guyana calendar day of creation)
+  const subscriptionTrends: Record<string, { day: string; date: string; new: number; active: number; expired: number }> = {}
+  createdInRange.forEach(sub => {
     const day = formatGuyana(sub.created_at, 'yyyy-MM-dd')
     if (!subscriptionTrends[day]) {
       subscriptionTrends[day] = { day, date: formatGuyana(sub.created_at, 'MMM d'), new: 0, active: 0, expired: 0 }
     }
     subscriptionTrends[day].new++
-    if (sub.status === 'active') subscriptionTrends[day].active++
-    if (sub.status === 'expired' || sub.status === 'cancelled') subscriptionTrends[day].expired++
+    if (sub.effectiveStatus === 'active') subscriptionTrends[day].active++
+    if (sub.effectiveStatus === 'expired' || sub.effectiveStatus === 'cancelled') subscriptionTrends[day].expired++
   })
 
-  const subscriptionTrendsChart = Object.values(subscriptionTrends as Record<string, { day: string }>)
-    .sort((a, b) => a.day.localeCompare(b.day))
+  const subscriptionTrendsChart = Object.values(subscriptionTrends).sort((a, b) => a.day.localeCompare(b.day))
 
-  // Calculate metrics
-  const activeSubscriptions = data?.subscriptions.filter(s => s.status === 'active').length || 0
-  const expiringSoon = data?.subscriptions.filter(s => {
-    if (s.status !== 'active' || !s.end_date) return false
-    const endDate = new Date(s.end_date)
-    const now = new Date()
-    const daysUntilExpiry = (endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-    return daysUntilExpiry <= 7 && daysUntilExpiry > 0
-  }).length || 0
+  // Current state: not limited by the date range
+  const active = all.filter(s => s.effectiveStatus === 'active')
+  const activeSubscriptions = active.length
+  const expiringSoon = active.filter(s => {
+    const daysUntilExpiry = (new Date(s.end_date).getTime() - now) / DAY_MS
+    return daysUntilExpiry <= 7
+  }).length
+  const avgSubscriptionValue =
+    activeSubscriptions > 0 ? active.reduce((sum, s) => sum + s.amount, 0) / activeSubscriptions : 0
 
-  const totalRevenue = data?.subscriptions
-    .filter(s => s.status === 'active')
-    .reduce((sum, s) => sum + s.amount, 0) || 0
-
-  const avgSubscriptionValue = activeSubscriptions > 0 ? totalRevenue / activeSubscriptions : 0
-
-  const expiredCount = data?.subscriptions.filter(s => s.status === 'expired' || s.status === 'cancelled').length || 0
-  const totalCount = data?.subscriptions.length || 0
-  const churnRate = totalCount > 0 ? ((expiredCount / totalCount) * 100).toFixed(1) : '0'
+  const churn = computeChurn(data?.subscriptions ?? [], rangeStart, rangeEnd, now)
+  const churnRate = churn.ended > 0 ? ((churn.churned / churn.ended) * 100).toFixed(1) : '0'
+  const churnDescription =
+    `${churn.churned} of ${churn.ended} ended without renewing within ${RENEWAL_GRACE_DAYS} days` +
+    (churn.pending > 0 ? ` · ${churn.pending} still in grace period` : '')
 
   return (
     <div className="space-y-6">
@@ -95,24 +153,28 @@ export function SubscriptionAnalytics({ dateRange }: SubscriptionAnalyticsProps)
         <MetricCard
           title="Active Subscriptions"
           value={activeSubscriptions}
+          description="Right now"
           icon={CreditCard}
           color="green"
         />
         <MetricCard
           title="Expiring Soon"
           value={expiringSoon}
+          description="Active, ending within 7 days"
           icon={AlertCircle}
           color="yellow"
         />
         <MetricCard
           title="Churn Rate"
           value={`${churnRate}%`}
+          description={churnDescription}
           icon={TrendingUp}
           color="red"
         />
         <MetricCard
           title="Avg Subscription Value"
           value={formatCurrency(avgSubscriptionValue)}
+          description="Across active subscriptions"
           icon={CreditCard}
           color="blue"
         />
@@ -122,7 +184,7 @@ export function SubscriptionAnalytics({ dateRange }: SubscriptionAnalyticsProps)
       <div className="grid grid-cols-1 gap-4 lg:gap-6">
         <ChartWrapper
           title="Subscription Trends"
-          description="New, active, and expired subscriptions over time"
+          description="Subscriptions created per day, split by whether they are still active or have since expired"
           isLoading={isLoading}
           isError={isError}
           isEmpty={subscriptionTrendsChart.length === 0}
@@ -139,4 +201,3 @@ export function SubscriptionAnalytics({ dateRange }: SubscriptionAnalyticsProps)
     </div>
   )
 }
-
