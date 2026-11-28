@@ -38,6 +38,7 @@ async function fetchSubscriptionAnalytics() {
     supabase
       .from('subscriptions')
       .select('id, user_id, created_at, start_date, end_date, status, amount')
+      .eq('user_role', 'driver')
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
   )

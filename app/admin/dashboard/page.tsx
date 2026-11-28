@@ -8,6 +8,8 @@ import { MetricCard } from '@/components/dashboard/metric-card'
 import { RecentTrips } from '@/components/dashboard/recent-trips'
 import { ActiveDriversMap } from '@/components/dashboard/active-drivers-map'
 import { formatCurrency } from '@/lib/format'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { startOfDayGuyana } from '@/lib/guyana-time'
 
 async function fetchDashboardMetrics() {
   const supabase = createClient()
@@ -22,29 +24,36 @@ async function fetchDashboardMetrics() {
   // Get real-time counts
   const [
     { count: activeDrivers },
-    { data: recentRequestRiders },
-    { data: recentTripRiders },
+    recentRequestRiders,
+    recentTripRiders,
     { count: activeTrips },
     { count: pendingDrivers },
     { count: approvedDrivers },
     { count: subscribedDrivers },
     { count: expiringSoonDrivers },
-    { data: recentAcceptedTrips },
+    recentAcceptedTrips,
   ] = await Promise.all([
     supabase
       .from('driver_profiles')
       .select('*', { count: 'exact', head: true })
       .eq('is_online', true),
-    supabase
-      .from('trip_requests')
-      .select('rider_id')
-      .gte('created_at', twoWeeksAgo.toISOString())
-      .not('rider_id', 'is', null),
-    supabase
-      .from('trips')
-      .select('rider_id')
-      .gte('requested_at', twoWeeksAgo.toISOString())
-      .not('rider_id', 'is', null),
+    // Row lists page past PostgREST's 1000-row cap so distinct counts stay exact.
+    fetchAllRows<{ rider_id: string | null }>(() =>
+      supabase
+        .from('trip_requests')
+        .select('rider_id')
+        .gte('created_at', twoWeeksAgo.toISOString())
+        .not('rider_id', 'is', null)
+        .order('id', { ascending: true })
+    ),
+    fetchAllRows<{ rider_id: string | null }>(() =>
+      supabase
+        .from('trips')
+        .select('rider_id')
+        .gte('requested_at', twoWeeksAgo.toISOString())
+        .not('rider_id', 'is', null)
+        .order('id', { ascending: true })
+    ),
     supabase
       .from('trips')
       .select('*', { count: 'exact', head: true })
@@ -68,24 +77,27 @@ async function fetchDashboardMetrics() {
       .eq('subscription_status', 'active')
       .gt('subscription_end_date', now.toISOString())
       .lte('subscription_end_date', twoDaysFromNow.toISOString()),
-    supabase
-      .from('trips')
-      .select('driver_id')
-      .gte('accepted_at', twoDaysAgo.toISOString())
-      .not('driver_id', 'is', null),
+    fetchAllRows<{ driver_id: string | null }>(() =>
+      supabase
+        .from('trips')
+        .select('driver_id')
+        .gte('accepted_at', twoDaysAgo.toISOString())
+        .not('driver_id', 'is', null)
+        .order('id', { ascending: true })
+    ),
   ])
 
   // Distinct riders with a trip request in the last 2 weeks, across both tables
   const activeRiders = new Set(
-    [...(recentRequestRiders ?? []), ...(recentTripRiders ?? [])]
-      .map(row => (row as { rider_id: string | null }).rider_id)
+    [...recentRequestRiders, ...recentTripRiders]
+      .map(row => row.rider_id)
       .filter((id): id is string => !!id)
   ).size
 
   // Drivers whose subscription is active AND not yet past its end date,
   // with no accepted trip in the last 2 days
   const recentlyActiveDriverIds = [...new Set(
-    ((recentAcceptedTrips ?? []) as Array<{ driver_id: string | null }>)
+    recentAcceptedTrips
       .map(trip => trip.driver_id)
       .filter((id): id is string => !!id)
   )]
@@ -100,18 +112,31 @@ async function fetchDashboardMetrics() {
   }
   const { count: idleSubscribedDrivers } = await idleQuery
 
-  // Get today's trips
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  
-  const { data: todayTrips } = await supabase
-    .from('trips')
-    .select('estimated_fare')
-    .gte('requested_at', today.toISOString())
-    .eq('status', 'completed')
+  // "Today" is the Guyana calendar day, not the browser's local midnight.
+  const todayStart = startOfDayGuyana(now).toISOString()
 
-  const todayTripRows = (todayTrips as Array<{ estimated_fare: number | null }> | null) || []
-  const todayEstimatedRevenue = todayTripRows.reduce((sum, trip) => sum + (trip.estimated_fare || 0), 0)
+  const [todayTripRows, todaySubscriptionRows] = await Promise.all([
+    fetchAllRows<{ id: string }>(() =>
+      supabase
+        .from('trips')
+        .select('id')
+        .gte('requested_at', todayStart)
+        .eq('status', 'completed')
+        .order('id', { ascending: true })
+    ),
+    // Revenue is driver subscriptions only: trips are cash with no commission,
+    // and riders use the app for free. Same rule as Financial analytics.
+    fetchAllRows<{ amount: number | null }>(() =>
+      supabase
+        .from('subscriptions')
+        .select('amount')
+        .eq('user_role', 'driver')
+        .in('status', ['active', 'expired'])
+        .gte('created_at', todayStart)
+        .order('id', { ascending: true })
+    ),
+  ])
+  const todaySubscriptionRevenue = todaySubscriptionRows.reduce((sum, sub) => sum + (Number(sub.amount) || 0), 0)
 
   return {
     activeDrivers: activeDrivers || 0,
@@ -123,7 +148,7 @@ async function fetchDashboardMetrics() {
     expiringSoonDrivers: expiringSoonDrivers || 0,
     idleSubscribedDrivers: idleSubscribedDrivers || 0,
     todayTripsCount: todayTripRows.length,
-    todayEstimatedRevenue
+    todaySubscriptionRevenue,
   }
 }
 
@@ -235,8 +260,8 @@ export default function DashboardPage() {
         />
         <MetricCard
           title="Today's Revenue"
-          value={formatCurrency(metrics?.todayEstimatedRevenue)}
-          description="Quoted fares on today's completed trips"
+          value={formatCurrency(metrics?.todaySubscriptionRevenue)}
+          description="Driver subscription payments since midnight"
           icon={DollarSign}
           color="yellow"
           href="/admin/payments"

@@ -20,21 +20,5 @@ export function effectiveSubscriptionStatus(
   return status
 }
 
-/** Rider trials may have only `trial_end_date`; fall back to it, as the SQL job does. */
-export function effectiveRiderSubscriptionStatus(
-  rider: {
-    subscription_status: SubscriptionStatus | string
-    subscription_end_date: string | null
-    trial_end_date: string | null
-  },
-  now: number = Date.now()
-): SubscriptionStatus | string {
-  const endDate =
-    rider.subscription_status === 'trial' && !rider.subscription_end_date
-      ? rider.trial_end_date
-      : rider.subscription_end_date
-  return effectiveSubscriptionStatus(rider.subscription_status, endDate, now)
-}
-
 /** Days after a subscription ends within which a new one from the same user counts as a renewal. */
 export const RENEWAL_GRACE_DAYS = 7

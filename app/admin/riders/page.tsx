@@ -3,16 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
-import { Search, Clock, Users, Star, Route, List, LayoutGrid, Megaphone } from 'lucide-react'
+import { Search, Users, Star, Route, List, LayoutGrid, Megaphone } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import type { RiderWithDetails, VerificationStatus } from '@/types/database'
-import { format } from 'date-fns'
 import { SendNotificationModal } from './send-notification-modal'
 import { formatStatus } from '@/lib/format'
 
 async function fetchRiders(filters: {
-  subscriptionStatus: string
   searchQuery: string
   accountStatus: string
   verificationStatus: string
@@ -61,9 +59,6 @@ async function fetchRiders(filters: {
   } else if (filters.accountStatus === 'inactive') {
     results = results.filter((rider) => rider.user?.is_active === false)
   }
-  if (filters.subscriptionStatus !== 'all') {
-    results = results.filter((rider) => rider.subscription_status === filters.subscriptionStatus)
-  }
   if (filters.verificationStatus !== 'all') {
     results = results.filter(
       (rider) => rider.verification_status === (filters.verificationStatus as VerificationStatus)
@@ -83,13 +78,6 @@ async function fetchRiders(filters: {
   return results
 }
 
-const subscriptionBadgeColors = {
-  active: 'bg-success-soft text-success-soft-foreground',
-  trial: 'bg-info-soft text-info-soft-foreground',
-  expired: 'bg-danger-soft text-danger-soft-foreground',
-  cancelled: 'bg-muted text-secondary-foreground',
-}
-
 // in_review is driver-only in the UI (the enum is shared with driver_profiles), but the
 // column can hold it, so every map stays exhaustive and renders it correctly.
 const verificationBadgeColors: Record<VerificationStatus, string> = {
@@ -100,7 +88,6 @@ const verificationBadgeColors: Record<VerificationStatus, string> = {
   suspended: 'bg-muted text-secondary-foreground',
 }
 
-const subscriptionValues = ['all', 'active', 'trial', 'expired', 'cancelled'] as const
 const accountValues = ['all', 'active', 'inactive'] as const
 const verificationValues = ['all', 'pending', 'approved', 'rejected', 'suspended'] as const
 const idCardValues = ['all', 'has', 'missing'] as const
@@ -128,9 +115,6 @@ export default function RidersPage() {
   const searchParams = useSearchParams()
   const searchParamsString = searchParams.toString()
 
-  const [subscriptionStatus, setSubscriptionStatus] = useState(() =>
-    parseEnumParam(searchParams.get('subscription'), subscriptionValues, 'all')
-  )
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') ?? '')
   const [accountStatus, setAccountStatus] = useState(() =>
     parseEnumParam(searchParams.get('account'), accountValues, 'all')
@@ -154,7 +138,6 @@ export default function RidersPage() {
   const { data: riders, isLoading } = useQuery({
     queryKey: [
       'riders',
-      subscriptionStatus,
       searchQuery,
       accountStatus,
       verificationStatus,
@@ -163,7 +146,6 @@ export default function RidersPage() {
     ],
     queryFn: () =>
       fetchRiders({
-        subscriptionStatus,
         searchQuery,
         accountStatus,
         verificationStatus,
@@ -199,7 +181,6 @@ export default function RidersPage() {
   const paginatedRiders = (riders ?? []).slice(pageStart, pageStart + pageSize)
 
   useEffect(() => {
-    const nextSubscription = parseEnumParam(searchParams.get('subscription'), subscriptionValues, 'all')
     const nextSearch = searchParams.get('q') ?? ''
     const nextAccount = parseEnumParam(searchParams.get('account'), accountValues, 'all')
     const nextVerification = parseEnumParam(
@@ -212,7 +193,6 @@ export default function RidersPage() {
     const nextView = parseEnumParam(searchParams.get('view'), viewValues, 'table')
     const nextPage = parsePageParam(searchParams.get('page'))
 
-    if (subscriptionStatus !== nextSubscription) setSubscriptionStatus(nextSubscription)
     if (searchQuery !== nextSearch) setSearchQuery(nextSearch)
     if (accountStatus !== nextAccount) setAccountStatus(nextAccount)
     if (verificationStatus !== nextVerification) setVerificationStatus(nextVerification)
@@ -225,7 +205,6 @@ export default function RidersPage() {
   useEffect(() => {
     const params = new URLSearchParams()
     if (searchQuery.trim()) params.set('q', searchQuery.trim())
-    if (subscriptionStatus !== 'all') params.set('subscription', subscriptionStatus)
     if (accountStatus !== 'all') params.set('account', accountStatus)
     if (verificationStatus !== 'all') params.set('verification', verificationStatus)
     if (idCardStatus !== 'all') params.set('idCard', idCardStatus)
@@ -242,7 +221,6 @@ export default function RidersPage() {
     router,
     searchParamsString,
     searchQuery,
-    subscriptionStatus,
     accountStatus,
     verificationStatus,
     idCardStatus,
@@ -264,7 +242,7 @@ export default function RidersPage() {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Riders</h1>
           <p className="mt-1 text-sm text-gray-600">
-            Manage rider accounts and subscriptions
+            Manage rider accounts
           </p>
         </div>
         <button
@@ -328,7 +306,7 @@ export default function RidersPage() {
 
       {/* Filters */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
           {/* Search */}
           <div className="lg:col-span-2">
             <div className="relative">
@@ -344,26 +322,6 @@ export default function RidersPage() {
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ring focus:border-ring"
               />
             </div>
-          </div>
-
-          {/* Subscription Status */}
-          <div>
-            <select
-              value={subscriptionStatus}
-              onChange={(e) => {
-                setSubscriptionStatus(
-                  parseEnumParam(e.target.value, subscriptionValues, 'all')
-                )
-                setCurrentPage(1)
-              }}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ring focus:border-ring"
-            >
-              <option value="all">All Subscription Status</option>
-              <option value="active">Active</option>
-              <option value="trial">Trial</option>
-              <option value="expired">Expired</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
           </div>
 
           {/* Account Status */}
@@ -468,11 +426,6 @@ export default function RidersPage() {
           viewMode === 'card' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
               {paginatedRiders.map((rider) => {
-                const isTrialExpiringSoon = rider.subscription_status === 'trial' &&
-                  rider.trial_end_date &&
-                  new Date(rider.trial_end_date) <= new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) &&
-                  new Date(rider.trial_end_date) > new Date()
-
                 return (
                   <div key={rider.id} className="border border-gray-200 rounded-xl p-4 hover:shadow-md transition-shadow flex flex-col gap-3">
                     {/* Avatar + name */}
@@ -499,15 +452,6 @@ export default function RidersPage() {
                       >
                         {formatStatus(rider.verification_status)}
                       </span>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${subscriptionBadgeColors[rider.subscription_status]}`}>
-                        {formatStatus(rider.subscription_status)}
-                      </span>
-                      {isTrialExpiringSoon && rider.trial_end_date && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                          <Clock className="h-3 w-3 mr-1" />
-                          Expires {format(new Date(rider.trial_end_date), 'MMM d')}
-                        </span>
-                      )}
                     </div>
 
                     {/* Stats + action */}
@@ -545,16 +489,7 @@ export default function RidersPage() {
                     Verification
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Subscription
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Subscription Dates
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Stats
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Trial Status
                   </th>
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Actions
@@ -563,11 +498,6 @@ export default function RidersPage() {
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {paginatedRiders.map((rider) => {
-                  const isTrialExpiringSoon = rider.subscription_status === 'trial' && 
-                    rider.trial_end_date && 
-                    new Date(rider.trial_end_date) <= new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) &&
-                    new Date(rider.trial_end_date) > new Date()
-
                   return (
                     <tr key={rider.id} className="hover:bg-gray-50">
                       <td className="px-6 py-4 whitespace-nowrap">
@@ -610,23 +540,6 @@ export default function RidersPage() {
                           {formatStatus(rider.verification_status)}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                          subscriptionBadgeColors[rider.subscription_status]
-                        }`}>
-                          {formatStatus(rider.subscription_status)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {rider.subscription_start_date && rider.subscription_end_date ? (
-                          <div>
-                            <div>Start: {format(new Date(rider.subscription_start_date), 'MMM d, yyyy')}</div>
-                            <div>End: {format(new Date(rider.subscription_end_date), 'MMM d, yyyy')}</div>
-                          </div>
-                        ) : (
-                          <span className="text-gray-400">No dates</span>
-                        )}
-                      </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         <div className="flex items-center">
                           <Route className="h-4 w-4 mr-1" />
@@ -636,24 +549,6 @@ export default function RidersPage() {
                           <Star className="h-4 w-4 mr-1 fill-yellow-400 text-yellow-400" />
                           {rider.rating_average.toFixed(1)} ({rider.rating_count})
                         </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {rider.subscription_status === 'trial' && rider.trial_end_date ? (
-                          <div className="text-sm">
-                            {isTrialExpiringSoon ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                                <Clock className="h-3 w-3 mr-1" />
-                                Expires {format(new Date(rider.trial_end_date), 'MMM d')}
-                              </span>
-                            ) : (
-                              <span className="text-gray-500">
-                                Expires {format(new Date(rider.trial_end_date), 'MMM d, yyyy')}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-gray-400 text-sm">N/A</span>
-                        )}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                         <Link

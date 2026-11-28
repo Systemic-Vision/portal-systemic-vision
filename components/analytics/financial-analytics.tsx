@@ -46,6 +46,7 @@ async function fetchFinancialAnalytics(dateRange: AnalyticsDateRange) {
     let query = supabase
       .from('subscriptions')
       .select('created_at, amount, status')
+      .eq('user_role', 'driver')
       .in('status', ['active', 'expired'])
       .lte('created_at', endDate)
       .order('created_at', { ascending: true })

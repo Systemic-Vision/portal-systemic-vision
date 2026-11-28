@@ -18,7 +18,6 @@ import {
   Clock,
   AlertCircle,
   Edit,
-  CreditCard,
   Shield,
   Users,
   UserX,
@@ -47,8 +46,6 @@ type RiderDetailData = {
       user: Database['public']['Tables']['users']['Row']
     }
   }>
-  subscriptions: Database['public']['Tables']['subscriptions']['Row'][]
-  payments: Database['public']['Tables']['payment_transactions']['Row'][]
   verificationLogs: Array<Database['public']['Tables']['verification_logs']['Row'] & {
     admin?: Database['public']['Tables']['users']['Row']
   }>
@@ -91,26 +88,6 @@ async function fetchRiderDetail(riderId: string): Promise<RiderDetailData> {
 
   if (tripsError) throw tripsError
 
-  // Fetch subscriptions
-  const { data: subscriptionsData, error: subscriptionsError } = await supabase
-    .from('subscriptions')
-    .select('*')
-    .eq('user_id', rider.user_id)
-    .eq('user_role', 'rider')
-    .order('created_at', { ascending: false })
-
-  if (subscriptionsError) throw subscriptionsError
-
-  // Fetch payment transactions
-  const { data: paymentsData, error: paymentsError } = await supabase
-    .from('payment_transactions')
-    .select('*')
-    .eq('user_id', rider.user_id)
-    .order('created_at', { ascending: false })
-    .limit(20)
-
-  if (paymentsError) throw paymentsError
-
   const { data: logsData, error: logsError } = await supabase
     .from('verification_logs')
     .select(
@@ -127,8 +104,6 @@ async function fetchRiderDetail(riderId: string): Promise<RiderDetailData> {
   return {
     rider: rider as RiderDetailData['rider'],
     trips: (tripsData || []) as RiderDetailData['trips'],
-    subscriptions: (subscriptionsData || []) as RiderDetailData['subscriptions'],
-    payments: (paymentsData || []) as RiderDetailData['payments'],
     verificationLogs: (logsData || []) as RiderDetailData['verificationLogs'],
   }
 }
@@ -293,13 +268,6 @@ async function fetchNextPendingRider(currentCreatedAt: string): Promise<string |
   return data?.id ?? null
 }
 
-const subscriptionBadgeColors = {
-  active: 'bg-success-soft text-success-soft-foreground',
-  trial: 'bg-info-soft text-info-soft-foreground',
-  expired: 'bg-danger-soft text-danger-soft-foreground',
-  cancelled: 'bg-muted text-secondary-foreground',
-}
-
 const statusColors = {
   requested: 'bg-warning-soft text-warning-soft-foreground',
   accepted: 'bg-info-soft text-info-soft-foreground',
@@ -386,7 +354,7 @@ export default function RiderDetailPage() {
     )
   }
 
-  const { rider, trips, subscriptions, payments, verificationLogs } = data
+  const { rider, trips, verificationLogs } = data
 
   async function handleToggleActive(newActive: boolean) {
     setToggleError(null)
@@ -406,11 +374,6 @@ export default function RiderDetailPage() {
       setIsTogglingActive(false)
     }
   }
-
-  const isTrialExpiringSoon = rider.subscription_status === 'trial' && 
-    rider.trial_end_date && 
-    new Date(rider.trial_end_date) <= new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) &&
-    new Date(rider.trial_end_date) > new Date()
 
   return (
     <div className="space-y-6">
@@ -466,19 +429,6 @@ export default function RiderDetailPage() {
               <Edit className="mr-1.5 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />
               Update Verification
             </button>
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium sm:px-3 sm:py-1.5 sm:text-sm ${
-                subscriptionBadgeColors[rider.subscription_status]
-              }`}
-            >
-              {rider.subscription_status}
-            </span>
-            {isTrialExpiringSoon && (
-              <span className="inline-flex items-center rounded-full bg-yellow-100 px-2.5 py-1 text-xs font-medium text-yellow-800 sm:px-3 sm:py-1.5 sm:text-sm">
-                <Clock className="mr-1 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />
-                Trial Expiring Soon
-              </span>
-            )}
           </div>
           {rider.user_id && (
             <div className="flex flex-col items-end gap-1">
@@ -630,7 +580,7 @@ export default function RiderDetailPage() {
       </div>
 
       {/* Rider Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
           <div className="flex items-center justify-between">
             <div>
@@ -655,128 +605,6 @@ export default function RiderDetailPage() {
               <Star className="h-6 w-6 text-yellow-600" />
             </div>
           </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Subscription Status</p>
-              <p className="text-2xl font-bold text-gray-900 capitalize">
-                {rider.subscription_status}
-              </p>
-            </div>
-            <div className={`p-3 rounded-lg ${
-              rider.subscription_status === 'active' ? 'bg-green-100' :
-              rider.subscription_status === 'trial' ? 'bg-primary-soft-deep' :
-              'bg-red-100'
-            }`}>
-              <CreditCard className={`h-6 w-6 ${
-                rider.subscription_status === 'active' ? 'text-green-600' :
-                rider.subscription_status === 'trial' ? 'text-primary-strong' :
-                'text-red-600'
-              }`} />
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Trial End Date</p>
-              <p className="text-2xl font-bold text-gray-900">
-                {rider.trial_end_date 
-                  ? format(new Date(rider.trial_end_date), 'MMM dd')
-                  : 'N/A'}
-              </p>
-              {rider.trial_end_date && isTrialExpiringSoon && (
-                <p className="text-xs text-yellow-600 mt-1">Expiring Soon</p>
-              )}
-            </div>
-            <div className="p-3 bg-orange-100 rounded-lg">
-              <Clock className="h-6 w-6 text-orange-600" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Subscription Details */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Subscription Details</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-          <div>
-            <p className="text-sm text-gray-500 mb-1">Subscription Status</p>
-            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-              subscriptionBadgeColors[rider.subscription_status]
-            }`}>
-              {rider.subscription_status}
-            </span>
-          </div>
-          {rider.subscription_start_date && (
-            <div>
-              <p className="text-sm text-gray-500 mb-1">Subscription Start Date</p>
-              <p className="text-base font-medium text-gray-900">
-                {format(new Date(rider.subscription_start_date), 'MMM dd, yyyy')}
-              </p>
-            </div>
-          )}
-          {rider.subscription_end_date && (
-            <div>
-              <p className="text-sm text-gray-500 mb-1">Subscription End Date</p>
-              <p className="text-base font-medium text-gray-900">
-                {format(new Date(rider.subscription_end_date), 'MMM dd, yyyy')}
-              </p>
-            </div>
-          )}
-          {rider.trial_end_date && (
-            <div>
-              <p className="text-sm text-gray-500 mb-1">Trial End Date</p>
-              <p className={`text-base font-medium ${
-                isTrialExpiringSoon ? 'text-yellow-600' : 'text-gray-900'
-              }`}>
-                {format(new Date(rider.trial_end_date), 'MMM dd, yyyy')}
-                {isTrialExpiringSoon && (
-                  <span className="ml-2 text-xs text-yellow-600">(Expiring Soon)</span>
-                )}
-              </p>
-            </div>
-          )}
-        </div>
-        
-        {/* Subscription History */}
-        <div className="mt-6 pt-6 border-t border-gray-200">
-          <h3 className="text-base font-semibold text-gray-900 mb-4">Subscription History</h3>
-          {subscriptions.length > 0 ? (
-            <div className="space-y-4">
-              {subscriptions.map((subscription) => (
-                <div key={subscription.id} className="border border-gray-200 rounded-lg p-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-medium text-gray-900">{subscription.plan_type}</p>
-                      <p className="text-sm text-gray-500">
-                        {format(new Date(subscription.start_date), 'MMM dd, yyyy')} - {format(new Date(subscription.end_date), 'MMM dd, yyyy')}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-semibold text-gray-900">
-                        {formatCurrency(subscription.amount)}
-                      </p>
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium mt-1 ${
-                        subscription.status === 'active' 
-                          ? 'bg-success-soft text-success-soft-foreground'
-                          : subscription.status === 'trial'
-                          ? 'bg-info-soft text-info-soft-foreground'
-                          : subscription.status === 'expired'
-                          ? 'bg-danger-soft text-danger-soft-foreground'
-                          : 'bg-muted text-secondary-foreground'
-                      }`}>
-                        {subscription.status}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-gray-500 text-center py-8">No subscription history found</p>
-          )}
         </div>
       </div>
 
@@ -1040,59 +868,6 @@ export default function RiderDetailPage() {
             </div>
           )
         })()}
-      </div>
-
-      {/* Payment History */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Payment History</h2>
-        {payments.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Amount</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Method</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Reference</th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {payments.map((payment) => (
-                  <tr key={payment.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
-                      {format(new Date(payment.created_at), 'MMM dd, yyyy HH:mm')}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
-                      {formatCurrency(payment.amount)}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                      {payment.payment_method}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                        payment.status === 'completed'
-                          ? 'bg-success-soft text-success-soft-foreground'
-                          : payment.status === 'pending'
-                          ? 'bg-warning-soft text-warning-soft-foreground'
-                          : payment.status === 'failed'
-                          ? 'bg-danger-soft text-danger-soft-foreground'
-                          : 'bg-muted text-secondary-foreground'
-                      }`}>
-                        {payment.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                      {payment.mmg_reference || payment.mmg_transaction_id || 'N/A'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-gray-500 text-center py-8">No payment history found</p>
-        )}
       </div>
 
       {showVerificationModal && (

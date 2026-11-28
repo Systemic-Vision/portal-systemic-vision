@@ -24,7 +24,6 @@ type PaymentTransaction = Database['public']['Tables']['payment_transactions']['
 
 async function fetchSubscriptions(filters: {
   status: string
-  userRole: string
   planType: string
   searchQuery: string
   dateFrom: string
@@ -37,11 +36,12 @@ async function fetchSubscriptions(filters: {
     let query = supabase
       .from('subscriptions')
       .select(`*, user:user_id (full_name, phone_number, email, role)`)
+      // Riders use the app for free; only driver subscriptions are tracked.
+      .eq('user_role', 'driver')
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
 
     if (filters.status !== 'all') query = query.eq('status', filters.status)
-    if (filters.userRole !== 'all') query = query.eq('user_role', filters.userRole)
     if (filters.planType !== 'all') query = query.eq('plan_type', filters.planType)
     if (filters.dateFrom) query = query.gte('created_at', filters.dateFrom)
     if (filters.dateTo) query = query.lte('created_at', filters.dateTo + 'T23:59:59')
@@ -71,7 +71,9 @@ async function fetchPaymentTransactions(filters: {
   let results = await fetchAllRows<PaymentTransaction>(() => {
     let query = supabase
       .from('payment_transactions')
-      .select(`*, user:user_id (full_name, phone_number, email, role), subscription:subscription_id (id, plan_type, status)`)
+      .select(`*, user:user_id!inner (full_name, phone_number, email, role), subscription:subscription_id (id, plan_type, status)`)
+      // Riders use the app for free; only driver payments are shown.
+      .eq('user.role', 'driver')
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
 
@@ -395,7 +397,6 @@ export default function PaymentsPage() {
 
   // Subscriptions filters
   const [subscriptionStatus, setSubscriptionStatus] = useState('all')
-  const [userRole, setUserRole] = useState('all')
   const [planType, setPlanType] = useState('all')
   const [subscriptionSearch, setSubscriptionSearch] = useState('')
   const [subscriptionDateFrom, setSubscriptionDateFrom] = useState('')
@@ -409,8 +410,8 @@ export default function PaymentsPage() {
   const [transactionDateTo, setTransactionDateTo] = useState('')
 
   const { data: subscriptions, isLoading: subscriptionsLoading } = useQuery({
-    queryKey: ['subscriptions', subscriptionStatus, userRole, planType, subscriptionSearch, subscriptionDateFrom, subscriptionDateTo],
-    queryFn: () => fetchSubscriptions({ status: subscriptionStatus, userRole, planType, searchQuery: subscriptionSearch, dateFrom: subscriptionDateFrom, dateTo: subscriptionDateTo }),
+    queryKey: ['subscriptions', subscriptionStatus, planType, subscriptionSearch, subscriptionDateFrom, subscriptionDateTo],
+    queryFn: () => fetchSubscriptions({ status: subscriptionStatus, planType, searchQuery: subscriptionSearch, dateFrom: subscriptionDateFrom, dateTo: subscriptionDateTo }),
   })
 
   const { data: transactions, isLoading: transactionsLoading } = useQuery({
@@ -526,11 +527,6 @@ export default function PaymentsPage() {
                 <option value="trial">Trial</option>
                 <option value="expired">Expired</option>
                 <option value="cancelled">Cancelled</option>
-              </select>
-              <select value={userRole} onChange={e => setUserRole(e.target.value)} className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ring focus:border-ring">
-                <option value="all">All Roles</option>
-                <option value="rider">Rider</option>
-                <option value="driver">Driver</option>
               </select>
             </div>
             <div className="mt-4 flex flex-wrap gap-4 items-center">

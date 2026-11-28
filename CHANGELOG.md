@@ -4,7 +4,9 @@ All notable changes to the Links Admin Panel and its mobile API.
 
 ## 2026-11-28
 
-- Subscriptions now expire automatically: an hourly job marks subscriptions and driver/rider profiles `expired` once their end date passes (previously they stayed `active` until edited by hand).
+- Driver subscriptions now expire automatically: an hourly job marks driver subscriptions and driver profiles `expired` once their end date passes (previously they stayed `active` until edited by hand).
+- Riders use the app for free, so rider subscriptions and payments are no longer shown: removed from rider analytics, the `/admin/riders` list (subscription filter and columns) and rider detail page (subscription details, history and payment history). `/admin/payments` and subscription/financial analytics count drivers only.
+- Dashboard: Today's Revenue is now driver subscription payments since Guyana midnight (it previously summed quoted trip fares, but trips are cash with no commission). Today's metrics use Guyana time, and Active Riders and idle-driver counts no longer stop at 1,000 rows.
 - Subscription analytics churn is now per user: the share of users whose subscription ended in the date range and who didn't renew within 7 days. Active, expiring and average-value cards show the current state.
 - Analytics treat a lapsed `active` subscription as expired even before the job runs. Subscription revenue now includes expired subscriptions, not just currently active ones.
 - **Migration:** `20261128000000_expire_subscriptions_cron.sql` adds the job and backfills already-lapsed rows; apply in `links592db`.
