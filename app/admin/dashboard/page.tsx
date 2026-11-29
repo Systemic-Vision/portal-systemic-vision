@@ -116,10 +116,10 @@ async function fetchDashboardMetrics() {
   const todayStart = startOfDayGuyana(now).toISOString()
 
   const [todayTripRows, todaySubscriptionRows] = await Promise.all([
-    fetchAllRows<{ id: string }>(() =>
+    fetchAllRows<{ actual_fare: number | null; estimated_fare: number | null }>(() =>
       supabase
         .from('trips')
-        .select('id')
+        .select('actual_fare, estimated_fare')
         .gte('requested_at', todayStart)
         .eq('status', 'completed')
         .order('id', { ascending: true })
@@ -136,6 +136,11 @@ async function fetchDashboardMetrics() {
         .order('id', { ascending: true })
     ),
   ])
+  // Cash fares collected by drivers (not platform revenue): actual fare, else the quote.
+  const todayTripRevenue = todayTripRows.reduce(
+    (sum, trip) => sum + (Number(trip.actual_fare ?? trip.estimated_fare) || 0),
+    0
+  )
   const todaySubscriptionRevenue = todaySubscriptionRows.reduce((sum, sub) => sum + (Number(sub.amount) || 0), 0)
 
   return {
@@ -148,6 +153,7 @@ async function fetchDashboardMetrics() {
     expiringSoonDrivers: expiringSoonDrivers || 0,
     idleSubscribedDrivers: idleSubscribedDrivers || 0,
     todayTripsCount: todayTripRows.length,
+    todayTripRevenue,
     todaySubscriptionRevenue,
   }
 }
@@ -256,6 +262,14 @@ export default function DashboardPage() {
           description="Trips completed since midnight"
           icon={TrendingUp}
           color="indigo"
+          href="/admin/trips"
+        />
+        <MetricCard
+          title="Today's Trip Revenue"
+          value={formatCurrency(metrics?.todayTripRevenue)}
+          description="Fares on trips completed since midnight"
+          icon={DollarSign}
+          color="green"
           href="/admin/trips"
         />
         <MetricCard
