@@ -10,6 +10,7 @@ import { assertCurrentAgreementAccepted } from '@/lib/agreements'
 import { createServiceRoleClient } from '@/lib/supabase-service'
 import { validate, tripRequestSchema } from '@/lib/validation'
 import { logger } from '@/lib/logger'
+import { quoteRoute, type RouteQuote } from '@/lib/pricing/quote-route'
 import type { Database, Json } from '@/types/database'
 
 const TRIP_REQUESTS_CONFIG_KEY = 'trip_requests' as const
@@ -268,6 +269,21 @@ export async function POST(request: NextRequest) {
 
     const lastStop = resolvedStops[resolvedStops.length - 1]
 
+    // Server-authoritative fare: sum of per-leg prices from the cost-estimates
+    // edge function. The client's estimated_fare is ignored. If pricing is
+    // unavailable the request is still created, marked NEGOTIATE (no total).
+    let quote: RouteQuote | null = null
+    try {
+      quote = await quoteRoute(
+        { lat: validatedBody.pickup_latitude, lng: validatedBody.pickup_longitude },
+        resolvedStops,
+      )
+    } catch (error) {
+      logger.error('Server fare quote failed; creating request as NEGOTIATE', error, {
+        riderId: riderProfile.id,
+      })
+    }
+
     // 9. Prepare data for insertion
     const expiresAt = new Date()
     expiresAt.setMinutes(expiresAt.getMinutes() + 10) // 10 minutes from now
@@ -300,7 +316,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Add optional fields
-    if (validatedBody.estimated_distance_km !== undefined) {
+    if (quote && quote.totalDistanceKm > 0) {
+      insertData.estimated_distance_km = quote.totalDistanceKm
+    } else if (validatedBody.estimated_distance_km !== undefined) {
       insertData.estimated_distance_km = validatedBody.estimated_distance_km
     }
 
@@ -308,8 +326,17 @@ export async function POST(request: NextRequest) {
       insertData.estimated_duration_minutes = validatedBody.estimated_duration_minutes
     }
 
-    if (validatedBody.estimated_fare !== undefined) {
-      insertData.estimated_fare = validatedBody.estimated_fare
+    insertData.estimated_fare = quote?.totalFare ?? null
+    insertData.fare_status = quote?.fareStatus ?? 'NEGOTIATE'
+    if (
+      validatedBody.estimated_fare !== undefined &&
+      quote?.totalFare != null &&
+      Math.abs(validatedBody.estimated_fare - quote.totalFare) >= 1
+    ) {
+      logger.info('Client fare differs from server quote', {
+        clientFare: validatedBody.estimated_fare,
+        serverFare: quote.totalFare,
+      })
     }
 
     if (validatedBody.notes !== undefined) {
@@ -317,7 +344,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 10. Insert trip request
-      console.log("🚀 ~ POST ~ insertData:", insertData)
     const { data: tripRequest, error: insertError } = await supabase
       .from('trip_requests')
       .insert(insertData)
@@ -345,6 +371,9 @@ export async function POST(request: NextRequest) {
         completed_latitude: null,
         completed_longitude: null,
         location: null,
+        leg_distance_km: quote?.legs[index]?.distanceKm ?? null,
+        leg_fare: quote?.legs[index]?.fare ?? null,
+        leg_fare_status: quote?.legs[index]?.status ?? null,
       }
       if (stop.latitude !== undefined && stop.longitude !== undefined) {
         row.latitude = stop.latitude

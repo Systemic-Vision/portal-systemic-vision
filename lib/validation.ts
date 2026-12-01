@@ -94,7 +94,7 @@ export const tripRequestSchema = z
     dropoffs: z
       .array(tripStopInputSchema)
       .min(1, 'At least one drop-off is required')
-      .max(20, 'Cannot exceed 20 drop-offs per request')
+      .max(10, 'Cannot exceed 10 drop-offs per request')
       .optional(),
     trip_type: tripTypeSchema,
     estimated_distance_km: z.number().positive().optional(),
@@ -241,7 +241,41 @@ export const updateTripStatusSchema = z.object({
     ),
   /** 0-based sequence index of the stop being completed (any order allowed) */
   complete_stop_index: z.number().int().min(0).optional(),
+  /**
+   * Preferred over complete_stop_index: the stop row id. Sequences can change
+   * when the rider edits the trip, ids cannot.
+   */
+  complete_stop_id: z.string().uuid().optional(),
 })
+
+/**
+ * Rider edit of a trip request (pre-accept) or active trip (post-accept).
+ * `stops` is the full ordered list of PENDING stops after the edit. Existing
+ * pending stops keep their `id`; new stops omit it. Completed stops are never sent.
+ */
+export const tripEditSchema = z.object({
+  expected_version: z.number().int().min(0),
+  pickup: z
+    .object({
+      address: z
+        .string()
+        .min(5, 'Pickup address must be at least 5 characters')
+        .max(500, 'Pickup address must be less than 500 characters'),
+      latitude: latitudeSchema,
+      longitude: longitudeSchema,
+    })
+    .optional(),
+  stops: z
+    .array(
+      z
+        .object({ id: z.string().uuid().optional() })
+        .and(tripStopInputSchema),
+    )
+    .max(10, 'Cannot exceed 10 drop-offs per trip'),
+  dry_run: z.boolean().optional(),
+})
+
+export type TripEditRequest = z.infer<typeof tripEditSchema>
 
 export type UpdateTripStatusRequest = z.infer<typeof updateTripStatusSchema>
 

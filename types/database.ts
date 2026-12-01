@@ -13,7 +13,8 @@ export type TripStatus = 'requested' | 'accepted' | 'picked_up' | 'completed' | 
 /** The DB enum also contains 'arrived' (unused by the apps today). */
 export type DbTripStatus = TripStatus | 'arrived'
 export type TripType = 'airport' | 'short_drop' | 'market' | 'other'
-export type TripStopStatus = 'pending' | 'completed'
+export type TripStopStatus = 'pending' | 'completed' | 'skipped'
+export type FareStatus = 'PRICED' | 'NEGOTIATE'
 export type PaymentStatus = 'pending' | 'completed' | 'failed' | 'refunded'
 export type AppVersionAppType = 'driver' | 'rider'
 export type AppVersionPlatform = 'ios' | 'android'
@@ -346,6 +347,9 @@ export interface Database {
           completed_latitude: number | null
           completed_longitude: number | null
           created_at: string
+          leg_distance_km?: number | null
+          leg_fare?: number | null
+          leg_fare_status?: FareStatus | null
         }
         Insert: Omit<Database['public']['Tables']['trip_stops']['Row'], 'id' | 'created_at'>
         Update: Partial<Database['public']['Tables']['trip_stops']['Insert']>

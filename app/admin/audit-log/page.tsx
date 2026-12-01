@@ -24,6 +24,7 @@ const AUDITED_TABLES = [
   'vehicles',
   'trips',
   'trip_requests',
+  'trip_edits',
   'subscriptions',
   'payment_transactions',
   'notifications',

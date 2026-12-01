@@ -36,6 +36,7 @@ import { TripRouteMap } from '@/components/drivers/trip-route-map'
 import { fetchTripRoute } from '@/lib/admin/fetch-trip-route'
 import { RiderTrailPanel } from '@/components/admin/rider-trail-panel'
 import { RiderCoverageBadge } from '@/components/admin/rider-coverage-badge'
+import { TripEditHistory } from '@/components/admin/trip-edit-history'
 import type { TripRoutePoint } from '@/types/trip-route-point'
 import {
   sortTripStops,
@@ -483,7 +484,11 @@ export default function TripDetailPage() {
                   <span className="text-gray-900">{stop.address}</span>
                   <span
                     className={`text-xs uppercase tracking-wide ${
-                      stop.status === 'completed' ? 'text-green-700' : 'text-gray-500'
+                      stop.status === 'completed'
+                        ? 'text-green-700'
+                        : (stop.status as string) === 'skipped'
+                          ? 'text-amber-700'
+                          : 'text-gray-500'
                     }`}
                   >
                     {stop.status}
@@ -496,6 +501,8 @@ export default function TripDetailPage() {
             </ol>
           </div>
         )}
+
+        <TripEditHistory tripId={trip.id} tripRequestId={trip.request_id} />
 
         {!isLoadingRoute && locationHistoryRows.length > 0 && (
           <div className="mt-6 border-t border-gray-200 pt-6">

@@ -5,10 +5,12 @@ import {
   AuthenticationError,
   AuthorizationError,
   NotFoundError,
+  ConflictError,
 } from "@/lib/errors";
 import { validate, updateTripStatusSchema } from "@/lib/validation";
 import { logger } from "@/lib/logger";
 import { sendNotificationsToUsers } from "@/lib/firebase/notifications";
+import { computeFinalFare, createUntypedServiceClient } from "@/lib/trips/edit-trip";
 
 function createSupabaseClientWithToken(accessToken: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -127,6 +129,9 @@ export async function PATCH(
     const validatedBody = validate(updateTripStatusSchema, body);
     let { status } = validatedBody;
     const completeStopIndex = validatedBody.complete_stop_index;
+    const completeStopId = validatedBody.complete_stop_id;
+    const isStopCompletion =
+      completeStopIndex !== undefined || completeStopId !== undefined;
 
     // 5. Fetch trip and verify driver ownership
     const { data: trip, error: tripError } = await serviceClient
@@ -169,27 +174,28 @@ export async function PATCH(
       tripFullyCompleted: boolean;
     } | null = null;
 
-    if (
-      completeStopIndex !== undefined &&
-      status === "picked_up"
-    ) {
-      const stopSequence = completeStopIndex + 1;
-
-      const { data: stopRow, error: stopFetchError } = await serviceClient
+    if (isStopCompletion && status === "picked_up") {
+      // Prefer the stop id: sequences change when the rider edits the trip.
+      let stopQuery = serviceClient
         .from("trip_stops")
         .select("id, sequence, status")
-        .eq("trip_id", tripId)
-        .eq("sequence", stopSequence)
-        .maybeSingle();
+        .eq("trip_id", tripId);
+      stopQuery =
+        completeStopId !== undefined
+          ? stopQuery.eq("id", completeStopId)
+          : stopQuery.eq("sequence", (completeStopIndex as number) + 1);
+      const { data: stopRow, error: stopFetchError } =
+        await stopQuery.maybeSingle();
 
       if (stopFetchError || !stopRow) {
         const { response, statusCode } = handleApiError(
-          new NotFoundError(`Stop ${stopSequence} not found for this trip.`),
+          new NotFoundError("Stop not found for this trip."),
         );
         return NextResponse.json(response, { status: statusCode });
       }
+      const stopSequence = stopRow.sequence as number;
 
-      if (stopRow.status === "completed") {
+      if (stopRow.status !== "pending") {
         const { response, statusCode } = handleApiError(
           new Error(`Stop ${stopSequence} is already completed.`),
         );
@@ -211,10 +217,24 @@ export async function PATCH(
         stopUpdate.completed_longitude = validatedBody.completed_longitude;
       }
 
-      const { error: stopUpdateError } = await serviceClient
+      // Only while still pending, so a concurrent rider edit (which deletes
+      // and re-inserts pending stops under a lock) cannot be overwritten.
+      const { data: updatedStops, error: stopUpdateError } = await serviceClient
         .from("trip_stops")
         .update(stopUpdate)
-        .eq("id", stopRow.id);
+        .eq("id", stopRow.id)
+        .eq("status", "pending")
+        .select("id");
+
+      if (!stopUpdateError && (updatedStops ?? []).length === 0) {
+        const { response, statusCode } = handleApiError(
+          new ConflictError(
+            "This stop was changed by the rider. Refresh the trip.",
+            "STOP_CHANGED",
+          ),
+        );
+        return NextResponse.json(response, { status: statusCode });
+      }
 
       if (stopUpdateError) {
         logger.error("Failed to complete trip stop", stopUpdateError, {
@@ -253,7 +273,7 @@ export async function PATCH(
     // 7. Build updates object
     const updates: Record<string, unknown> = { status };
 
-    if (completeStopIndex !== undefined) {
+    if (isStopCompletion) {
       const { count: completedStops } = await serviceClient
         .from("trip_stops")
         .select("id", { count: "exact", head: true })
@@ -263,7 +283,7 @@ export async function PATCH(
       updates.current_stop_index = completedStops ?? 0;
     }
 
-    if (status === "picked_up" && completeStopIndex === undefined) {
+    if (status === "picked_up" && !isStopCompletion) {
       updates.picked_up_at = new Date().toISOString();
     } else if (status === "completed") {
       updates.completed_at = validatedBody.completed_at
@@ -278,9 +298,44 @@ export async function PATCH(
       if (validatedBody.actual_distance_km !== undefined) {
         updates.actual_distance_km = validatedBody.actual_distance_km;
       }
-      // if (validatedBody.actual_fare !== undefined) {
-      //   updates.actual_fare = validatedBody.actual_fare;
-      // }
+      // Ending with stops still pending: mark them skipped. The final fare is
+      // computed server-side (completed legs + a leg to the end point); the
+      // client's actual_fare is ignored.
+      const endPoint =
+        validatedBody.completed_latitude !== undefined &&
+        validatedBody.completed_longitude !== undefined
+          ? {
+              lat: validatedBody.completed_latitude,
+              lng: validatedBody.completed_longitude,
+            }
+          : null;
+      try {
+        const finalFare = await computeFinalFare(
+          createUntypedServiceClient(),
+          tripId,
+          endPoint,
+        );
+        updates.actual_fare = finalFare.fare;
+        if (finalFare.skippedCount > 0) {
+          updates.fare_status = finalFare.fareStatus;
+        }
+      } catch (error) {
+        logger.warn("Final fare computation failed; keeping estimate", {
+          tripId,
+          error,
+        });
+      }
+      const { error: skipError } = await serviceClient
+        .from("trip_stops")
+        .update({ status: "skipped" })
+        .eq("trip_id", tripId)
+        .eq("status", "pending");
+      if (skipError) {
+        logger.warn("Failed to mark remaining stops skipped", {
+          tripId,
+          error: skipError,
+        });
+      }
     } else if (status === "cancelled") {
       updates.cancelled_at = new Date().toISOString();
       if (validatedBody.cancellation_reason !== undefined) {

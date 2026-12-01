@@ -26,6 +26,7 @@ import { format } from 'date-fns'
 import type { Database } from '@/types/database'
 import { PAGE_SIZE_OPTIONS, useTripRequestFilters } from './use-trip-request-filters'
 import { formatStatus, formatCurrency } from '@/lib/format'
+import { TripEditHistory } from '@/components/admin/trip-edit-history'
 import {
   googleMapsMultiStopDirectionsUrl,
   sortTripStops,
@@ -734,7 +735,9 @@ function TripRequestsContent() {
                 <div className="rounded-lg border border-gray-200 p-3">
                   <p className="text-xs uppercase tracking-wide text-gray-500">Estimated Fare</p>
                   <p className="mt-2 text-sm font-medium text-gray-900">
-                    {selectedRequest.estimated_fare != null ? formatCurrency(selectedRequest.estimated_fare) : 'N/A'}
+                    {(selectedRequest as { fare_status?: string }).fare_status === 'NEGOTIATE'
+                      ? 'Negotiate'
+                      : selectedRequest.estimated_fare != null ? formatCurrency(selectedRequest.estimated_fare) : 'N/A'}
                   </p>
                 </div>
                 <div className="rounded-lg border border-gray-200 p-3">
@@ -757,6 +760,8 @@ function TripRequestsContent() {
                   {selectedRequest.notes || 'No notes provided'}
                 </div>
               </div>
+
+              <TripEditHistory tripRequestId={selectedRequest.id} />
             </div>
           </div>
         </div>
