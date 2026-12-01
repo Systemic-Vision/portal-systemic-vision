@@ -10,7 +10,11 @@ import {
 import { validate, updateTripStatusSchema } from "@/lib/validation";
 import { logger } from "@/lib/logger";
 import { sendNotificationsToUsers } from "@/lib/firebase/notifications";
-import { computeFinalFare, createUntypedServiceClient } from "@/lib/trips/edit-trip";
+import {
+  completeStopsNearEnd,
+  computeFinalFare,
+  createUntypedServiceClient,
+} from "@/lib/trips/edit-trip";
 
 function createSupabaseClientWithToken(accessToken: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -310,11 +314,14 @@ export async function PATCH(
             }
           : null;
       try {
-        const finalFare = await computeFinalFare(
-          createUntypedServiceClient(),
+        const untyped = createUntypedServiceClient();
+        await completeStopsNearEnd(
+          untyped,
           tripId,
           endPoint,
+          updates.completed_at as string,
         );
+        const finalFare = await computeFinalFare(untyped, tripId, endPoint);
         updates.actual_fare = finalFare.fare;
         if (finalFare.skippedCount > 0) {
           updates.fare_status = finalFare.fareStatus;

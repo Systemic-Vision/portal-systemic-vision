@@ -481,6 +481,46 @@ async function notifyDriverOfEdit(
  * skipped) one leg from the last completed stop / pickup to where the trip ended.
  * Returns null when any counted leg is NEGOTIATE.
  */
+/**
+ * When a trip is ended, pending stops the driver is effectively at (within
+ * END_LEG_MIN_METERS of the end point) count as completed, not skipped. This keeps
+ * single-destination trips ended with "Complete trip" from being marked skipped.
+ * Returns the number of stops completed this way.
+ */
+export async function completeStopsNearEnd(
+  db: Db,
+  tripId: string,
+  end: LatLng | null,
+  completedAt: string,
+): Promise<number> {
+  if (!end) return 0
+  const { data: rows } = await db
+    .from('trip_stops')
+    .select(STOP_SELECT)
+    .eq('trip_id', tripId)
+    .eq('status', 'pending')
+  const near = ((rows ?? []) as StopRow[]).filter((s) => {
+    const p = stopPoint(s)
+    return p != null && haversineMeters(p, end) <= END_LEG_MIN_METERS
+  })
+  if (near.length === 0) return 0
+  const { error } = await db
+    .from('trip_stops')
+    .update({
+      status: 'completed',
+      completed_at: completedAt,
+      completed_latitude: end.lat,
+      completed_longitude: end.lng,
+    })
+    .in('id', near.map((s) => s.id))
+    .eq('status', 'pending')
+  if (error) {
+    logger.warn('completeStopsNearEnd failed', { tripId, error })
+    return 0
+  }
+  return near.length
+}
+
 export async function computeFinalFare(
   db: Db,
   tripId: string,
@@ -500,8 +540,8 @@ export async function computeFinalFare(
 
   const pickup: LatLng = { lat: Number(trip?.pickup_latitude), lng: Number(trip?.pickup_longitude) }
 
-  // Nothing skipped: the estimate stands.
-  if (pending.length === 0) {
+  // Nothing skipped (or no end point to price from): the estimate stands.
+  if (pending.length === 0 || !end) {
     const status = (trip?.fare_status ?? 'PRICED') as FareStatus
     return {
       fare: status === 'PRICED' && trip?.estimated_fare != null ? Number(trip.estimated_fare) : null,
