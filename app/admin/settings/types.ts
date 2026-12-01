@@ -65,3 +65,24 @@ export type SetPanicSettingsResult =
 export type SendPanicTestSmsResult =
   | { ok: true; sid: string; to: string }
   | { ok: false; error: string }
+
+export type TripEditsSettings = {
+  /** system_config `trip_edits.enabled` */
+  enabled: boolean
+  /** system_config `trip_edits.min_driver_build` (0 = no build check) */
+  minDriverBuild: number
+  /** Published driver builds from app_version_config, for reference. */
+  publishedDriverBuilds: { platform: string; build_number: number }[]
+  /** Drivers whose reported app_build >= minDriverBuild. */
+  driversOnMinBuild: number
+  /** Drivers with an older or unreported app_build. */
+  driversBelowMinBuild: number
+}
+
+export type GetTripEditsSettingsResult =
+  | { ok: true; settings: TripEditsSettings }
+  | { ok: false; error: string }
+
+export type SetTripEditsSettingsResult =
+  | { ok: true; settings: TripEditsSettings }
+  | { ok: false; error: string }

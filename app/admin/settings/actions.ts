@@ -26,7 +26,11 @@ import type {
   PanicSettingsInput,
   SetPanicSettingsResult,
   SendPanicTestSmsResult,
+  TripEditsSettings,
+  GetTripEditsSettingsResult,
+  SetTripEditsSettingsResult,
 } from './types'
+import { createUntypedServiceClient } from '@/lib/trips/edit-trip'
 
 const TRIP_REQUESTS_CONFIG_KEY = 'trip_requests' as const
 
@@ -421,4 +425,117 @@ export async function sendPanicTestSms(): Promise<SendPanicTestSmsResult> {
   }
   logger.info('Panic test SMS sent', { to: cfg.testNumber, sid: result.sid, adminUserId: gate.adminUserId })
   return { ok: true, sid: result.sid, to: cfg.testNumber }
+}
+
+
+// ---------------------------------------------------------------------------
+// Trip edits (rider edits stops on requests / active trips)
+// ---------------------------------------------------------------------------
+
+const TRIP_EDITS_ENABLED_KEY = 'trip_edits.enabled'
+const TRIP_EDITS_MIN_DRIVER_BUILD_KEY = 'trip_edits.min_driver_build'
+
+async function loadTripEditsSettings(
+  db: ReturnType<typeof createServiceClient>,
+): Promise<TripEditsSettings> {
+  const { data: rows, error } = await db
+    .from('system_config')
+    .select('key, value')
+    .in('key', [TRIP_EDITS_ENABLED_KEY, TRIP_EDITS_MIN_DRIVER_BUILD_KEY])
+  if (error) throw error
+  const map = new Map((rows ?? []).map((r: { key: string; value: unknown }) => [r.key, r.value]))
+  const enabled = map.get(TRIP_EDITS_ENABLED_KEY) === true
+  const rawBuild = map.get(TRIP_EDITS_MIN_DRIVER_BUILD_KEY)
+  const minDriverBuild = typeof rawBuild === 'number' && Number.isFinite(rawBuild) ? rawBuild : 0
+
+  const { data: published } = await db
+    .from('app_version_config')
+    .select('platform, build_number')
+    .eq('app_type', 'driver')
+
+  // Untyped client: app_build is newer than the generated types.
+  const untyped = createUntypedServiceClient()
+  const [{ count: total }, { count: onMin }] = await Promise.all([
+    untyped.from('driver_profiles').select('id', { count: 'exact', head: true }),
+    untyped
+      .from('driver_profiles')
+      .select('id', { count: 'exact', head: true })
+      .gte('app_build', minDriverBuild),
+  ])
+  const driversOnMinBuild = minDriverBuild > 0 ? onMin ?? 0 : total ?? 0
+
+  return {
+    enabled,
+    minDriverBuild,
+    publishedDriverBuilds: ((published ?? []) as { platform: string; build_number: number }[]).map(
+      (r) => ({ platform: r.platform, build_number: r.build_number }),
+    ),
+    driversOnMinBuild,
+    driversBelowMinBuild: Math.max(0, (total ?? 0) - driversOnMinBuild),
+  }
+}
+
+export async function getTripEditsSettings(): Promise<GetTripEditsSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+  try {
+    return { ok: true, settings: await loadTripEditsSettings(gate.db) }
+  } catch (error) {
+    logger.error('getTripEditsSettings failed', { error })
+    return { ok: false, error: 'Failed to load trip edit settings.' }
+  }
+}
+
+export async function setTripEditsSettings(input: {
+  enabled: boolean
+  minDriverBuild: number
+}): Promise<SetTripEditsSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+
+  const build = Math.trunc(Number(input.minDriverBuild))
+  if (!Number.isFinite(build) || build < 0 || build > 1_000_000_000) {
+    return { ok: false, error: 'Minimum driver build must be a whole number of 0 or more.' }
+  }
+
+  const now = new Date().toISOString()
+  const { error } = await gate.db.from('system_config').upsert(
+    [
+      {
+        key: TRIP_EDITS_ENABLED_KEY,
+        value: input.enabled === true,
+        description: 'Allow riders to edit stops on trip requests and active trips.',
+        updated_at: now,
+        updated_by: gate.adminUserId,
+      },
+      {
+        key: TRIP_EDITS_MIN_DRIVER_BUILD_KEY,
+        value: build,
+        description: 'Minimum driver_profiles.app_build required for post-accept trip edits.',
+        updated_at: now,
+        updated_by: gate.adminUserId,
+      },
+    ],
+    { onConflict: 'key' },
+  )
+  if (error) {
+    logger.error('setTripEditsSettings failed', { error })
+    return { ok: false, error: 'Failed to save trip edit settings.' }
+  }
+
+  logger.info('Trip edit settings updated by admin', { enabled: input.enabled, minDriverBuild: build })
+  try {
+    return { ok: true, settings: await loadTripEditsSettings(gate.db) }
+  } catch {
+    return {
+      ok: true,
+      settings: {
+        enabled: input.enabled,
+        minDriverBuild: build,
+        publishedDriverBuilds: [],
+        driversOnMinBuild: 0,
+        driversBelowMinBuild: 0,
+      },
+    }
+  }
 }

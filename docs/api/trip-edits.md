@@ -6,6 +6,8 @@ Gated by `system_config`:
 - `trip_edits.free_cancel_minutes`: penalty-free driver cancel window after an edit. Default 2.
 - `trip_stops.max`: maximum number of drop-offs, completed and pending combined. Default 10.
 
+`trip_edits.enabled` and `trip_edits.min_driver_build` are editable in the admin portal under **Settings → Trip edits**.
+
 ## Pricing
 - The fare is the sum of per-leg prices from the `cost-estimates` edge function, called once per leg on the server.
 - Client-supplied fares are ignored, both on creation (`POST /api/trip-requests`) and on edits.
