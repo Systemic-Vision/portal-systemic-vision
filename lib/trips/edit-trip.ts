@@ -124,6 +124,7 @@ const RPC_ERROR_CODES: Record<string, { status: number; message: string }> = {
   PICKUP_LOCKED: { status: 409, message: 'Pickup cannot be changed after a driver accepts.' },
   NO_STOPS: { status: 400, message: 'At least one drop-off is required.' },
   TOO_MANY_STOPS: { status: 400, message: 'Too many drop-offs.' },
+  DUPLICATE_STOP: { status: 400, message: 'A stop was listed twice.' },
 }
 
 function rpcError(err: { message?: string } | null): AppError {
@@ -149,8 +150,10 @@ function toQuotedLeg(leg: LegQuote, stopId: string | null): QuotedLeg {
   }
 }
 
+/** `id` (trips only) marks a kept pending stop, which apply_trip_edit updates in place. */
 function legsToRpcStops(legs: QuotedLeg[]) {
   return legs.map((l) => ({
+    ...(l.stop_id ? { id: l.stop_id } : {}),
     address: l.address,
     latitude: l.latitude,
     longitude: l.longitude,
@@ -319,7 +322,10 @@ export async function editTrip(
     .select('id, user_id, app_build')
     .eq('id', trip.driver_id)
     .maybeSingle()
-  if (config.minDriverBuild > 0 && ((driver?.app_build as number | null) ?? 0) < config.minDriverBuild) {
+  // Builds that can show edits report app_build at startup, so a missing value means
+  // an older app (one that completes stops by sequence, which an edit renumbers).
+  const appBuild = (driver?.app_build as number | null | undefined) ?? null
+  if (appBuild == null || appBuild < config.minDriverBuild) {
     throw new ConflictError("Your driver's app can't receive trip changes yet.", 'DRIVER_APP_OUTDATED')
   }
 
@@ -339,6 +345,9 @@ export async function editTrip(
   const keptIds: string[] = []
   for (const s of body.stops) {
     if (!s.id) continue
+    if (keptIds.includes(s.id)) {
+      throw new ValidationError(RPC_ERROR_CODES.DUPLICATE_STOP.message, 'DUPLICATE_STOP')
+    }
     if (pendingById.has(s.id)) {
       keptIds.push(s.id)
       continue

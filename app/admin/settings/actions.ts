@@ -462,7 +462,9 @@ async function loadTripEditsSettings(
       .select('id', { count: 'exact', head: true })
       .gte('app_build', minDriverBuild),
   ])
-  const driversOnMinBuild = minDriverBuild > 0 ? onMin ?? 0 : total ?? 0
+  // Drivers with no reported app_build run a build without edit support; the API
+  // refuses edits for them whatever the minimum, so they never count here.
+  const driversOnMinBuild = onMin ?? 0
 
   return {
     enabled,

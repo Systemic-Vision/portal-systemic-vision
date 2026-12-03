@@ -94,7 +94,9 @@ export const tripRequestSchema = z
     dropoffs: z
       .array(tripStopInputSchema)
       .min(1, 'At least one drop-off is required')
-      .max(10, 'Cannot exceed 10 drop-offs per request')
+      // Stays at 20 while rider builds that allow 20 are in the field. Edits are
+      // capped separately by system_config trip_stops.max.
+      .max(20, 'Cannot exceed 20 drop-offs per request')
       .optional(),
     trip_type: tripTypeSchema,
     estimated_distance_km: z.number().positive().optional(),

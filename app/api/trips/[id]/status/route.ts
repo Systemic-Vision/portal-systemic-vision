@@ -192,8 +192,15 @@ export async function PATCH(
         await stopQuery.maybeSingle();
 
       if (stopFetchError || !stopRow) {
+        // A stop id that is gone was removed by a rider edit: tell the app to
+        // refresh rather than reporting a generic not-found.
         const { response, statusCode } = handleApiError(
-          new NotFoundError("Stop not found for this trip."),
+          !stopFetchError && completeStopId !== undefined
+            ? new ConflictError(
+                "This stop was changed by the rider. Refresh the trip.",
+                "STOP_CHANGED",
+              )
+            : new NotFoundError("Stop not found for this trip."),
         );
         return NextResponse.json(response, { status: statusCode });
       }

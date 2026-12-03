@@ -185,15 +185,11 @@ export function TripEditsSettingsSection() {
               </p>
             )}
             <p className="text-xs text-gray-600">
-              {settings.minDriverBuild > 0 ? (
-                <>
-                  With the saved minimum ({settings.minDriverBuild}):{' '}
-                  <strong>{settings.driversOnMinBuild}</strong> drivers can receive edits,{' '}
-                  <strong>{settings.driversBelowMinBuild}</strong> are on an older or unreported build.
-                </>
-              ) : (
-                <>No build check is applied; all {settings.driversOnMinBuild} drivers can receive edits.</>
-              )}
+              {settings.minDriverBuild > 0
+                ? <>With the saved minimum ({settings.minDriverBuild}):{' '}</>
+                : <>Drivers must report a build to receive edits:{' '}</>}
+              <strong>{settings.driversOnMinBuild}</strong> drivers can receive edits,{' '}
+              <strong>{settings.driversBelowMinBuild}</strong> are on an older or unreported build.
             </p>
           </div>
 
