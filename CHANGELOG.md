@@ -2,6 +2,14 @@
 
 All notable changes to the Links Admin Panel and its mobile API.
 
+## 2026-12-03
+
+- Fixed: after a rider edited an accepted trip, the driver's next "Complete stop" could fail with "Stop not found". Stops the rider keeps now keep their id, and completing a stop the rider removed returns `409 STOP_CHANGED` so the driver app refreshes.
+- Fixed: when a driver cancelled without penalty after a rider edit, the request went back to drivers with the route and fare from before the edit. Edits to an accepted trip are now copied to its request.
+- Edits to an accepted trip are refused for drivers whose app hasn't reported a build number (older builds that complete stops by position), even when `trip_edits.min_driver_build` is 0. Settings → Trip edits counts these drivers as "older or unreported".
+- `apply_trip_edit` raises a new `DUPLICATE_STOP` error (`400`) when the same stop id is sent twice.
+- **Migration:** `20261201000000_trip_edits.sql` was updated in place (it has not been applied anywhere yet); apply the current version.
+
 ## 2026-11-30
 
 - Riders can edit trips: `PATCH /api/trip-requests/[id]/stops` (pickup and stops, before a driver accepts) and `PATCH /api/trips/[id]/stops` (pending stops on an accepted trip), with a `dry_run` quote for the app's review step. Changes are version-checked, so an edit can't overwrite a stop the driver just completed. See `docs/api/trip-edits.md`.
@@ -9,7 +17,7 @@ All notable changes to the Links Admin Panel and its mobile API.
 - **Breaking:** fares are now calculated on the server as the sum of per-leg prices from the `cost-estimates` edge function. `POST /api/trip-requests` ignores the app's `estimated_fare`; a route with an unpriceable leg is stored as `fare_status = NEGOTIATE` with no total.
 - **Breaking:** `PATCH /api/trips/[id]/status` computes `actual_fare` itself (the client value is ignored). Ending with stops left marks them `skipped` and charges completed legs plus a leg to the end point; stops within 300 m of the end point count as completed. It also accepts `complete_stop_id`, preferred over `complete_stop_index`.
 - Admin: trip and trip request detail pages show an edit history (before/after stops, fare change, driver acknowledgement); Settings has a new Trip edits section; the audit log can filter `trip_edits`.
-- Maximum drop-offs per request lowered from 20 to 10.
+- Trip edits allow at most 10 drop-offs (`trip_stops.max`). New requests still allow 20, as rider app builds in the field do.
 - **Config:** new `system_config` keys `trip_edits.enabled` (default off), `trip_edits.min_driver_build`, `trip_edits.free_cancel_minutes` (2) and `trip_stops.max` (10). The first two are editable under Settings → Trip edits.
 - **Migration:** `20261201000000_trip_edits.sql` adds per-leg pricing on `trip_stops`, `fare_status`/`edit_version` on trips and requests, the `trip_edits` table, `driver_profiles.app_build` and the `apply_trip_edit` RPC, and updates `accept_trip_request`. Apply in `links592db` before deploying.
 
