@@ -105,11 +105,12 @@ export async function POST(request: NextRequest) {
 
     const { data: user } = await supabase
       .from('users')
-      .select('id')
+      .select('id, role')
       .eq('auth_id', authUser.id)
       .maybeSingle()
 
     const callerUserId = user ? (user as { id: string }).id : null
+    const callerIsAdmin = (user as { role?: string } | null)?.role === 'admin'
 
     let body: unknown
     try {
@@ -123,6 +124,30 @@ export async function POST(request: NextRequest) {
     }
 
     const validatedBody = validate(broadcastNotificationSchema, body)
+
+    // Pushes to drivers are admin-only. New trip requests are pushed by the
+    // server to nearby drivers (lib/trips/dispatch.ts); installed rider builds
+    // still call this after creating a request, so answer them with a 200
+    // no-op (they treat 200 as success and don't retry).
+    if (validatedBody.audience === 'driver' && !callerIsAdmin) {
+      logger.info('Driver broadcast from non-admin skipped (server dispatch)', {
+        callerUserId,
+        authId: authUser.id,
+        notificationType: validatedBody.notification_type,
+      })
+      return NextResponse.json(
+        {
+          success: true,
+          message: 'Skipped: trip requests are dispatched by the server.',
+          skipped: 'server_dispatch',
+          requestedCount: 0,
+          successCount: 0,
+          failureCount: 0,
+          invalidTokensRemoved: 0,
+        },
+        { status: 200 }
+      )
+    }
 
     const serviceSupabase = createSupabaseServiceClient()
     const { data: recipients, error: recipientsError } = await serviceSupabase

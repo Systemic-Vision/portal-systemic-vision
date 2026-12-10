@@ -127,6 +127,22 @@ Returns the created trip request object.
 }
 ```
 
+The response also includes `stops` (the ordered drop-offs) and two dispatch fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `dispatch_mode` | `"nearby"` \| `"all"` | How drivers are being reached for this request (admin setting at creation time). |
+| `nearby_drivers_available` | boolean, **optional** | `false` when no eligible driver could be reached when the request was created (none within the starting radius in `nearby` mode, none online in `all` mode). Absent when the server could not tell in time; show nothing then. |
+
+### Driver dispatch
+
+The server pushes the "New trip request" notification to drivers itself, right after the request is created; **the rider app must not call `/api/notifications/broadcast`** (that call is now a no-op for riders). In `nearby` mode only eligible drivers near the pickup are pushed, and the search radius widens over time, with further pushes to newly covered drivers. Spec: `links-driver-app/docs/nearby-dispatch.md`.
+
+Suggested rider copy when `nearby_drivers_available` is `false`:
+
+- `nearby`: "No drivers near you yet. We're widening the search."
+- `all`: "No drivers are online right now. We'll keep your request open."
+
 **Note**: If destination coordinates are not provided, `destination_latitude`, `destination_longitude`, and `destination_location` will be `null`:
 
 ```json

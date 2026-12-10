@@ -105,7 +105,15 @@ These two endpoints accept the same JSON shape.
 
 ### Authorization
 
-Only users with `users.role === 'admin'` may call `/api/notifications/broadcast`. Others receive **403** with `AUTHORIZATION_ERROR`. The admin web app uses this from **Admin → Notifications** with the signed-in admin session.
+Any signed-in user may call `/api/notifications/broadcast`, but **`audience: "driver"` sends only for admins** (`users.role === 'admin'`). The admin web app uses this from **Admin → Notifications** with the signed-in admin session.
+
+A non-admin `audience: "driver"` call sends nothing and returns **200**:
+
+```json
+{ "success": true, "skipped": "server_dispatch", "requestedCount": 0, "successCount": 0, "failureCount": 0, "invalidTokensRemoved": 0 }
+```
+
+Rider app builds released before nearby dispatch called this after creating a trip request. New trip requests are now pushed by the server to eligible (nearby) drivers when `POST /api/trip-requests` succeeds, so the rider app must not call it. See [trip-requests.md](./trip-requests.md#driver-dispatch).
 
 ### Example
 

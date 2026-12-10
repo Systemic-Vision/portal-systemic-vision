@@ -11,6 +11,7 @@ import { createServiceRoleClient } from '@/lib/supabase-service'
 import { validate, tripRequestSchema } from '@/lib/validation'
 import { logger } from '@/lib/logger'
 import { quoteRoute, type RouteQuote } from '@/lib/pricing/quote-route'
+import { dispatchNewTripRequest } from '@/lib/trips/dispatch'
 import type { Database, Json } from '@/types/database'
 
 const TRIP_REQUESTS_CONFIG_KEY = 'trip_requests' as const
@@ -396,9 +397,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(response, { status: statusCode })
     }
 
-    // 12. Return success response with stops embedded
-    logger.info('Trip request created successfully', { tripRequestId: tripRequest.id, riderId: riderProfile.id, stopCount: stops?.length ?? 0 })
-    return NextResponse.json({ ...tripRequest, stops: stops ?? [] }, { status: 201 })
+    // 12. Push eligible drivers (server-side dispatch; the rider app no longer
+    //     broadcasts). Bounded and never throws: the cron tick finishes anything
+    //     left over. dispatch_config is the snapshot the DB trigger took.
+    const dispatchConfig = (tripRequest as { dispatch_config?: { mode?: string } | null }).dispatch_config
+    const dispatchMode = dispatchConfig?.mode === 'nearby' ? 'nearby' : 'all'
+    const dispatch = await dispatchNewTripRequest(tripRequest.id, dispatchMode)
+
+    // 13. Return success response with stops embedded
+    logger.info('Trip request created successfully', {
+      tripRequestId: tripRequest.id,
+      riderId: riderProfile.id,
+      stopCount: stops?.length ?? 0,
+      dispatchMode,
+      nearbyDriversAvailable: dispatch.nearbyDriversAvailable,
+    })
+    const { dispatch_config: _snapshot, ...publicRequest } = tripRequest as typeof tripRequest & {
+      dispatch_config?: unknown
+    }
+    return NextResponse.json(
+      {
+        ...publicRequest,
+        stops: stops ?? [],
+        dispatch_mode: dispatch.dispatchMode,
+        // Omitted when the creation push didn't finish in time: the app shows no banner.
+        ...(dispatch.nearbyDriversAvailable === null
+          ? {}
+          : { nearby_drivers_available: dispatch.nearbyDriversAvailable }),
+      },
+      { status: 201 },
+    )
   } catch (error) {
     logger.error('Unexpected error creating trip request', error)
     const { response, statusCode } = handleApiError(error)

@@ -31,7 +31,19 @@ import type {
   SetTripEditsSettingsResult,
   GetWaitTimeSettingsResult,
   SetWaitTimeSettingsResult,
+  GetTripDispatchSettingsResult,
+  SetTripDispatchSettingsResult,
+  TripDispatchPreview,
+  TripDispatchSettings,
 } from './types'
+import {
+  DEFAULT_TRIP_DISPATCH_CONFIG,
+  TRIP_DISPATCH_CONFIG_KEY,
+  TRIP_DISPATCH_HEARTBEAT_BUILD_KEY,
+  parseTripDispatchConfig,
+  validateTripDispatchConfig,
+  type TripDispatchConfig,
+} from '@/lib/trips/dispatch-config'
 import {
   DEFAULT_WAIT_TIME_CONFIG,
   parseWaitTimeConfig,
@@ -606,4 +618,111 @@ export async function setWaitTimeSettings(input: WaitTimeConfig): Promise<SetWai
 
   logger.info('Wait time settings updated by admin', { ...config })
   return { ok: true, settings: config }
+}
+
+// ---------------------------------------------------------------------------
+// Nearby trip dispatch (system_config `trip_dispatch`)
+// Spec: links-driver-app/docs/nearby-dispatch.md
+// ---------------------------------------------------------------------------
+
+async function loadTripDispatchSettings(): Promise<TripDispatchSettings> {
+  const db = createUntypedServiceClient()
+  const { data: rows, error } = await db
+    .from('system_config')
+    .select('key, value')
+    .in('key', [TRIP_DISPATCH_CONFIG_KEY, TRIP_DISPATCH_HEARTBEAT_BUILD_KEY])
+  if (error) throw error
+  const map = new Map((rows ?? []).map((r: { key: string; value: unknown }) => [r.key, r.value]))
+  const config = parseTripDispatchConfig(map.get(TRIP_DISPATCH_CONFIG_KEY)) ?? DEFAULT_TRIP_DISPATCH_CONFIG
+  const rawBuild = map.get(TRIP_DISPATCH_HEARTBEAT_BUILD_KEY)
+  const heartbeatDriverBuild = typeof rawBuild === 'number' && Number.isFinite(rawBuild) ? rawBuild : 0
+
+  let preview: TripDispatchPreview | null = null
+  const { data: p, error: previewError } = await db.rpc('trip_dispatch_preview', {
+    p_min_driver_build: heartbeatDriverBuild > 0 ? heartbeatDriverBuild : null,
+  })
+  if (previewError) {
+    logger.warn('trip_dispatch_preview failed', { error: previewError })
+  } else if (p && typeof p === 'object') {
+    const v = p as Record<string, unknown>
+    preview = {
+      eligibleOnline: Number(v.eligible_online ?? 0),
+      freshLocation: Number(v.fresh_location ?? 0),
+      onHeartbeatBuild: v.on_min_build == null ? null : Number(v.on_min_build),
+      locationMaxAgeSeconds: Number(v.location_max_age_seconds ?? config.location_max_age_seconds),
+    }
+  }
+
+  return { config, heartbeatDriverBuild, preview }
+}
+
+export async function getTripDispatchSettings(): Promise<GetTripDispatchSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+  try {
+    return { ok: true, settings: await loadTripDispatchSettings() }
+  } catch (error) {
+    logger.error('getTripDispatchSettings failed', { error })
+    return { ok: false, error: 'Failed to load trip dispatch settings.' }
+  }
+}
+
+export async function setTripDispatchSettings(input: {
+  config: TripDispatchConfig
+  heartbeatDriverBuild: number
+}): Promise<SetTripDispatchSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+
+  const config: TripDispatchConfig = {
+    mode: input.config.mode === 'nearby' ? 'nearby' : 'all',
+    base_radius_km: Number(input.config.base_radius_km),
+    step_km: Number(input.config.step_km),
+    step_interval_seconds: Number(input.config.step_interval_seconds),
+    max_radius_km: Number(input.config.max_radius_km),
+    location_max_age_seconds: Number(input.config.location_max_age_seconds),
+    accept_grace_pct: Number(input.config.accept_grace_pct),
+  }
+  const problems = validateTripDispatchConfig(config)
+  if (problems.length > 0) return { ok: false, error: problems.join('. ') + '.' }
+
+  const build = Math.trunc(Number(input.heartbeatDriverBuild))
+  if (!Number.isFinite(build) || build < 0 || build > 1_000_000_000) {
+    return { ok: false, error: 'Heartbeat driver build must be a whole number of 0 or more.' }
+  }
+
+  const now = new Date().toISOString()
+  const { error } = await createUntypedServiceClient()
+    .from('system_config')
+    .upsert(
+      [
+        {
+          key: TRIP_DISPATCH_CONFIG_KEY,
+          value: config,
+          description:
+            'Trip request dispatch. mode: nearby | all. Nearby: radius starts at base_radius_km, grows by step_km every step_interval_seconds, capped at max_radius_km; driver location must be newer than location_max_age_seconds; accept allows radius + accept_grace_pct%.',
+          updated_at: now,
+          updated_by: gate.adminUserId,
+        },
+        {
+          key: TRIP_DISPATCH_HEARTBEAT_BUILD_KEY,
+          value: build,
+          description: 'First driver app build with the location heartbeat (settings preview only).',
+          updated_at: now,
+          updated_by: gate.adminUserId,
+        },
+      ],
+      { onConflict: 'key' },
+    )
+  if (error) {
+    logger.error('setTripDispatchSettings failed', { error })
+    return { ok: false, error: 'Failed to save trip dispatch settings.' }
+  }
+
+  logger.info('Trip dispatch settings updated by admin', { ...config, heartbeatDriverBuild: build, adminUserId: gate.adminUserId })
+  try {
+    return { ok: true, settings: await loadTripDispatchSettings() }
+  } catch {
+    return { ok: true, settings: { config, heartbeatDriverBuild: build, preview: null } }
+  }
 }

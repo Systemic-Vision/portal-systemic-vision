@@ -28,6 +28,12 @@ import { PAGE_SIZE_OPTIONS, useTripRequestFilters } from './use-trip-request-fil
 import { formatStatus, formatCurrency } from '@/lib/format'
 import { TripEditHistory } from '@/components/admin/trip-edit-history'
 import {
+  TRIP_REQUEST_DISPATCH_SELECT,
+  TripRequestDispatchCell,
+  TripRequestDispatchLog,
+  type TripRequestDispatchFields,
+} from '@/components/admin/trip-request-dispatch'
+import {
   googleMapsMultiStopDirectionsUrl,
   sortTripStops,
   type TripStopRow,
@@ -39,7 +45,7 @@ type TripRequestRow = Database['public']['Tables']['trip_requests']['Row'] & {
     user: Pick<Database['public']['Tables']['users']['Row'], 'full_name' | 'phone_number' | 'email'>
   } | null
   trip_stops?: TripStopRow[]
-}
+} & Pick<TripRequestDispatchFields, 'dispatch_config' | 'dispatch_state' | 'dispatch_log'>
 
 async function fetchTripRequests(filters: {
   status: string
@@ -60,7 +66,8 @@ async function fetchTripRequests(filters: {
           id,
           user:user_id (full_name, phone_number, email)
         ),
-        trip_stops (*)
+        trip_stops (*),
+        ${TRIP_REQUEST_DISPATCH_SELECT}
       `)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -405,6 +412,10 @@ function TripRequestsContent() {
                       </div>
                     </div>
 
+                    <div className="mt-3">
+                      <TripRequestDispatchCell request={r} />
+                    </div>
+
                     <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between text-sm">
                       <span className="flex items-center gap-1 text-gray-600">
                         <Users className="h-4 w-4 text-gray-400" />
@@ -428,6 +439,7 @@ function TripRequestsContent() {
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Destination</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dispatch</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Passengers</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Est. Fare</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Created</th>
@@ -484,6 +496,9 @@ function TripRequestsContent() {
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${statusColors[r.status] ?? 'bg-muted text-secondary-foreground'}`}>
                             {formatStatus(r.status)}
                           </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <TripRequestDispatchCell request={r} />
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="flex items-center gap-1 text-sm text-gray-700">
@@ -760,6 +775,8 @@ function TripRequestsContent() {
                   {selectedRequest.notes || 'No notes provided'}
                 </div>
               </div>
+
+              <TripRequestDispatchLog request={selectedRequest} />
 
               <TripEditHistory tripRequestId={selectedRequest.id} />
             </div>

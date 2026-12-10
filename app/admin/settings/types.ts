@@ -92,3 +92,27 @@ export type GetWaitTimeSettingsResult =
   | { ok: false; error: string }
 
 export type SetWaitTimeSettingsResult = GetWaitTimeSettingsResult
+
+export type TripDispatchPreview = {
+  /** Approved, subscribed, online drivers not on a trip. */
+  eligibleOnline: number
+  /** Of those, how many have a location newer than the freshness limit (what nearby mode can reach). */
+  freshLocation: number
+  /** Of those, how many report app_build >= heartbeatDriverBuild; null when no build is set. */
+  onHeartbeatBuild: number | null
+  locationMaxAgeSeconds: number
+}
+
+export type TripDispatchSettings = {
+  /** system_config `trip_dispatch` */
+  config: import('@/lib/trips/dispatch-config').TripDispatchConfig
+  /** system_config `trip_dispatch.heartbeat_driver_build` (0 = not set). Preview only. */
+  heartbeatDriverBuild: number
+  preview: TripDispatchPreview | null
+}
+
+export type GetTripDispatchSettingsResult =
+  | { ok: true; settings: TripDispatchSettings }
+  | { ok: false; error: string }
+
+export type SetTripDispatchSettingsResult = GetTripDispatchSettingsResult

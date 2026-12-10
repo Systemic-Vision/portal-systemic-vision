@@ -12,7 +12,7 @@ import { LineChart, toLineSeries } from './charts/line-chart'
 import { BarChart } from './charts/bar-chart'
 import { HeatmapGrid } from './charts/heatmap-grid'
 import { CHART_COLORS } from './chart-theme'
-import { Car, Hourglass, Shuffle, Target, Timer } from 'lucide-react'
+import { Car, Hourglass, Radar, Send, Shuffle, Target, Timer, UserX } from 'lucide-react'
 import { MetricCard } from '@/components/dashboard/metric-card'
 
 interface MatchingAnalyticsProps {
@@ -24,6 +24,10 @@ type RequestRow = {
   created_at: string
   status: string
   expires_at: string | null
+  /** dispatch_config->>mode; null on requests made before nearby dispatch. */
+  dispatch_mode: string | null
+  dispatch_state: { initial_eligible_count: number | null } | null
+  dispatch_log: { count: number }[] | null
 }
 
 type MatchedTripRow = {
@@ -32,6 +36,8 @@ type MatchedTripRow = {
   requested_at: string
   accepted_at: string | null
   status: string
+  dispatch_mode: string | null
+  accepted_radius_km: number | null
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -55,7 +61,9 @@ async function fetchMatchingAnalytics(dateRange: AnalyticsDateRange) {
   const requests = await fetchAllRows<RequestRow>(() => {
     let query = supabase
       .from('trip_requests')
-      .select('id, created_at, status, expires_at')
+      .select(
+        'id, created_at, status, expires_at, dispatch_mode:dispatch_config->>mode, dispatch_state:trip_request_dispatch_state(initial_eligible_count), dispatch_log:trip_request_dispatch_log(count)',
+      )
       .lte('created_at', endDate)
       .order('created_at', { ascending: true })
     if (startDate) query = query.gte('created_at', startDate)
@@ -65,7 +73,7 @@ async function fetchMatchingAnalytics(dateRange: AnalyticsDateRange) {
   const trips = await fetchAllRows<MatchedTripRow>(() => {
     let query = supabase
       .from('trips')
-      .select('request_id, driver_id, requested_at, accepted_at, status')
+      .select('request_id, driver_id, requested_at, accepted_at, status, dispatch_mode, accepted_radius_km')
       .lte('requested_at', endDate)
       .order('requested_at', { ascending: true })
     if (startDate) query = query.gte('requested_at', startDate)
@@ -168,6 +176,46 @@ export function MatchingAnalytics({ dateRange }: MatchingAnalyticsProps) {
       }
     })
 
+    // Nearby dispatch (spec: links-driver-app/docs/nearby-dispatch.md)
+    type ModeStats = { requests: number; unaccepted: number }
+    const modeStats: Record<'nearby' | 'all', ModeStats> = {
+      nearby: { requests: 0, unaccepted: 0 },
+      all: { requests: 0, unaccepted: 0 },
+    }
+    let dispatchedRequests = 0
+    let zeroAtCreation = 0
+    let pushedTotal = 0
+    for (const request of requests) {
+      const mode = request.dispatch_mode === 'nearby' ? 'nearby' : 'all'
+      const open =
+        request.status === 'requested' &&
+        (request.expires_at === null || new Date(request.expires_at).getTime() >= now)
+      if (open) continue // still waiting: neither met nor unmet yet
+      modeStats[mode].requests++
+      if (!matchedRequestIds.has(request.id)) modeStats[mode].unaccepted++
+      const state = Array.isArray(request.dispatch_state) ? request.dispatch_state[0] : request.dispatch_state
+      if (state && state.initial_eligible_count != null) {
+        dispatchedRequests++
+        if (state.initial_eligible_count === 0) zeroAtCreation++
+        pushedTotal += request.dispatch_log?.[0]?.count ?? 0
+      }
+    }
+    const acceptByRadius = new Map<number, number[]>()
+    for (const trip of trips) {
+      if (trip.dispatch_mode !== 'nearby' || trip.accepted_radius_km == null || !trip.accepted_at) continue
+      const minutes =
+        (parseApiTimestamptz(trip.accepted_at).getTime() - parseApiTimestamptz(trip.requested_at).getTime()) / 60000
+      if (!Number.isFinite(minutes) || minutes < 0) continue
+      const radius = Number(trip.accepted_radius_km)
+      const list = acceptByRadius.get(radius) ?? []
+      list.push(minutes)
+      acceptByRadius.set(radius, list)
+    }
+    const acceptByRadiusChart = [...acceptByRadius.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([radius, minutes]) => ({ label: `${radius} km`, value: median(minutes) }))
+    const unacceptedRate = (m: ModeStats) => (m.requests > 0 ? (m.unaccepted / m.requests) * 100 : null)
+
     const activeDrivers = new Set(
       trips.map(t => t.driver_id).filter((id): id is string => Boolean(id))
     )
@@ -201,6 +249,17 @@ export function MatchingAnalytics({ dateRange }: MatchingAnalyticsProps) {
       p90Accept: percentile(acceptMinutes, 0.9),
       activeDrivers: activeDrivers.size,
       hasUnmet: expiredCount > 0,
+      dispatch: {
+        hasData: dispatchedRequests > 0 || modeStats.nearby.requests > 0,
+        nearbyUnacceptedRate: unacceptedRate(modeStats.nearby),
+        nearbyRequests: modeStats.nearby.requests,
+        allUnacceptedRate: unacceptedRate(modeStats.all),
+        allRequests: modeStats.all.requests,
+        zeroAtCreationRate: dispatchedRequests > 0 ? (zeroAtCreation / dispatchedRequests) * 100 : null,
+        zeroAtCreation,
+        avgPushed: dispatchedRequests > 0 ? pushedTotal / dispatchedRequests : null,
+        acceptByRadiusChart,
+      },
     }
   }, [data])
 
@@ -301,6 +360,59 @@ export function MatchingAnalytics({ dateRange }: MatchingAnalyticsProps) {
           <BarChart data={derived.acceptDistribution} color={CHART_COLORS.info} />
         </ChartWrapper>
       </div>
+
+      {derived.dispatch.hasData && (
+        <>
+          <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2 pt-2">
+            <Radar className="h-5 w-5" />
+            Trip dispatch
+          </h3>
+          <div className="grid grid-cols-1 gap-4 lg:gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <MetricCard
+              title="Unaccepted (nearby)"
+              value={derived.dispatch.nearbyUnacceptedRate == null ? '—' : `${derived.dispatch.nearbyUnacceptedRate.toFixed(1)}%`}
+              description={`Closed nearby-mode requests that expired or were cancelled without a driver (${derived.dispatch.nearbyRequests.toLocaleString()} closed)`}
+              icon={UserX}
+              color="red"
+            />
+            <MetricCard
+              title="Unaccepted (all drivers)"
+              value={derived.dispatch.allUnacceptedRate == null ? '—' : `${derived.dispatch.allUnacceptedRate.toFixed(1)}%`}
+              description={`Same, for requests sent to all drivers (${derived.dispatch.allRequests.toLocaleString()} closed)`}
+              icon={UserX}
+              color="yellow"
+            />
+            <MetricCard
+              title="No Driver at Creation"
+              value={derived.dispatch.zeroAtCreationRate == null ? '—' : `${derived.dispatch.zeroAtCreationRate.toFixed(1)}%`}
+              description={`${derived.dispatch.zeroAtCreation.toLocaleString()} requests reached no eligible driver when created`}
+              icon={Radar}
+              color="purple"
+            />
+            <MetricCard
+              title="Drivers Pushed per Request"
+              value={derived.dispatch.avgPushed == null ? '—' : derived.dispatch.avgPushed.toFixed(1)}
+              description="Average new-request pushes per request, across all radius steps"
+              icon={Send}
+              color="blue"
+            />
+          </div>
+          <ChartWrapper
+            title="Time to Accept by Radius"
+            description="Median minutes to accept, by how far the search radius had grown when a driver accepted (nearby mode)"
+            isLoading={isLoading}
+            isError={isError}
+            isEmpty={derived.dispatch.acceptByRadiusChart.length === 0}
+            emptyMessage="No nearby-mode trips accepted in this range"
+          >
+            <BarChart
+              data={derived.dispatch.acceptByRadiusChart}
+              color={CHART_COLORS.info}
+              valueFormat={v => `${v.toFixed(1)} min`}
+            />
+          </ChartWrapper>
+        </>
+      )}
 
       <ChartWrapper
         title="Unmet Demand by Hour and Day"
