@@ -29,7 +29,16 @@ import type {
   TripEditsSettings,
   GetTripEditsSettingsResult,
   SetTripEditsSettingsResult,
+  GetWaitTimeSettingsResult,
+  SetWaitTimeSettingsResult,
 } from './types'
+import {
+  DEFAULT_WAIT_TIME_CONFIG,
+  parseWaitTimeConfig,
+  validateWaitTimeConfig,
+  type WaitTimeConfig,
+} from '@/lib/pricing/wait-fee'
+import { WAIT_TIME_CONFIG_KEY } from '@/lib/trips/wait-time'
 import { createUntypedServiceClient } from '@/lib/trips/edit-trip'
 
 const TRIP_REQUESTS_CONFIG_KEY = 'trip_requests' as const
@@ -540,4 +549,61 @@ export async function setTripEditsSettings(input: {
       },
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Wait time charges (system_config `wait_time`)
+// ---------------------------------------------------------------------------
+
+export async function getWaitTimeSettings(): Promise<GetWaitTimeSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { data, error } = await createUntypedServiceClient()
+    .from('system_config')
+    .select('value')
+    .eq('key', WAIT_TIME_CONFIG_KEY)
+    .maybeSingle()
+  if (error) {
+    logger.error('getWaitTimeSettings failed', { error })
+    return { ok: false, error: 'Failed to load wait time settings.' }
+  }
+  return { ok: true, settings: parseWaitTimeConfig(data?.value) ?? DEFAULT_WAIT_TIME_CONFIG }
+}
+
+export async function setWaitTimeSettings(input: WaitTimeConfig): Promise<SetWaitTimeSettingsResult> {
+  const gate = await requireAdmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+
+  const config: WaitTimeConfig = {
+    enabled: input.enabled === true,
+    block_minutes: Number(input.block_minutes),
+    block_price: Number(input.block_price),
+    grace_minutes: Number(input.grace_minutes),
+    max_billable_minutes: Number(input.max_billable_minutes),
+    pickup_radius_m: Number(input.pickup_radius_m),
+    reminder_after_minutes: Number(input.reminder_after_minutes),
+  }
+  const problems = validateWaitTimeConfig(config)
+  if (problems.length > 0) return { ok: false, error: problems.join('. ') + '.' }
+
+  const { error } = await createUntypedServiceClient()
+    .from('system_config')
+    .upsert(
+      {
+        key: WAIT_TIME_CONFIG_KEY,
+        value: config,
+        description:
+          'Wait time charges: grace minutes free per trip, then block_price (GYD) per completed block of block_minutes, capped at max_billable_minutes.',
+        updated_at: new Date().toISOString(),
+        updated_by: gate.adminUserId,
+      },
+      { onConflict: 'key' },
+    )
+  if (error) {
+    logger.error('setWaitTimeSettings failed', { error })
+    return { ok: false, error: 'Failed to save wait time settings.' }
+  }
+
+  logger.info('Wait time settings updated by admin', { ...config })
+  return { ok: true, settings: config }
 }

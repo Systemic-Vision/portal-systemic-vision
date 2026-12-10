@@ -15,6 +15,7 @@ import {
   computeFinalFare,
   createUntypedServiceClient,
 } from "@/lib/trips/edit-trip";
+import { closeTripWaits, settleTripWaits } from "@/lib/trips/wait-time";
 
 function createSupabaseClientWithToken(accessToken: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -278,6 +279,22 @@ export async function PATCH(
 
       if (isLastStop) {
         status = "completed";
+      } else {
+        // Completing a stop ends any running wait (the completion path below
+        // handles the last stop).
+        try {
+          await closeTripWaits(
+            createUntypedServiceClient(),
+            tripId,
+            "status_change",
+            completedAt,
+          );
+        } catch (error) {
+          logger.warn("Failed to end running wait on stop completion", {
+            tripId,
+            error,
+          });
+        }
       }
     }
 
@@ -320,8 +337,10 @@ export async function PATCH(
               lng: validatedBody.completed_longitude,
             }
           : null;
+      const untyped = createUntypedServiceClient();
+      // undefined = the final fare could not be computed (estimate is kept).
+      let baseFare: number | null | undefined;
       try {
-        const untyped = createUntypedServiceClient();
         await completeStopsNearEnd(
           untyped,
           tripId,
@@ -330,11 +349,47 @@ export async function PATCH(
         );
         const finalFare = await computeFinalFare(untyped, tripId, endPoint);
         updates.actual_fare = finalFare.fare;
+        baseFare = finalFare.fare;
         if (finalFare.skippedCount > 0) {
           updates.fare_status = finalFare.fareStatus;
         }
       } catch (error) {
         logger.warn("Final fare computation failed; keeping estimate", {
+          tripId,
+          error,
+        });
+      }
+
+      // Wait time: end any running wait, then add the charge after the fare
+      // rules (the charge itself is not rounded). NEGOTIATE trips keep a NULL
+      // actual_fare; wait_fee is still stored and shown separately.
+      try {
+        const waits = await settleTripWaits(
+          untyped,
+          tripId,
+          updates.completed_at as string,
+        );
+        if (waits) {
+          updates.wait_minutes_total = waits.totalMinutes;
+          updates.wait_billable_minutes = waits.billableMinutes;
+          updates.wait_fee = waits.fee;
+          if (baseFare === undefined) {
+            const { data: est } = await untyped
+              .from("trips")
+              .select("estimated_fare, fare_status")
+              .eq("id", tripId)
+              .maybeSingle();
+            baseFare =
+              est?.fare_status === "PRICED" && est.estimated_fare != null
+                ? Number(est.estimated_fare)
+                : null;
+          }
+          if (baseFare != null) {
+            updates.actual_fare = baseFare + waits.fee;
+          }
+        }
+      } catch (error) {
+        logger.warn("Wait time settlement failed; no wait charge", {
           tripId,
           error,
         });

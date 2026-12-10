@@ -16,6 +16,7 @@ import { CancellationAnalytics } from '@/components/analytics/cancellation-analy
 import { RatingAnalytics } from '@/components/analytics/rating-analytics'
 import { MatchingAnalytics } from '@/components/analytics/matching-analytics'
 import { GeographyAnalytics } from '@/components/analytics/geography-analytics'
+import { WaitTimeAnalytics } from '@/components/analytics/wait-time-analytics'
 
 type DateRangePreset = '7d' | '30d' | '90d' | 'all' | 'custom'
 
@@ -121,6 +122,7 @@ export default function AnalyticsPage() {
             ['#trips', 'Trips'],
             ['#cancellations', 'Cancellations'],
             ['#financial', 'Financial'],
+            ['#wait-time', 'Wait time'],
             ['#users', 'Users'],
             ['#drivers-riders', 'Drivers & Riders'],
             ['#ratings', 'Ratings'],
@@ -160,6 +162,11 @@ export default function AnalyticsPage() {
           {/* Financial Analytics */}
           <section id="financial" className="scroll-mt-32">
             <FinancialAnalytics dateRange={resolved.range} />
+          </section>
+
+          {/* Wait Time */}
+          <section id="wait-time" className="scroll-mt-32">
+            <WaitTimeAnalytics dateRange={resolved.range} />
           </section>
 
           {/* User Analytics */}

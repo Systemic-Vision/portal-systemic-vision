@@ -86,3 +86,9 @@ export type GetTripEditsSettingsResult =
 export type SetTripEditsSettingsResult =
   | { ok: true; settings: TripEditsSettings }
   | { ok: false; error: string }
+
+export type GetWaitTimeSettingsResult =
+  | { ok: true; settings: import('@/lib/pricing/wait-fee').WaitTimeConfig }
+  | { ok: false; error: string }
+
+export type SetWaitTimeSettingsResult = GetWaitTimeSettingsResult

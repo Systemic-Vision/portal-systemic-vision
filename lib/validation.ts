@@ -282,6 +282,25 @@ export type TripEditRequest = z.infer<typeof tripEditSchema>
 export type UpdateTripStatusRequest = z.infer<typeof updateTripStatusSchema>
 
 /**
+ * Driver starts or ends a wait timer. `client_at` is the phone's time, sent only
+ * when the action was queued offline (`queued: true`); the server clamps it.
+ */
+export const tripWaitActionSchema = z.object({
+  latitude: latitudeSchema.optional(),
+  longitude: longitudeSchema.optional(),
+  client_at: z
+    .string()
+    .optional()
+    .refine(
+      (val) => val === undefined || !Number.isNaN(Date.parse(val)),
+      'client_at must be a valid ISO date string',
+    ),
+  queued: z.boolean().optional(),
+})
+
+export type TripWaitActionRequest = z.infer<typeof tripWaitActionSchema>
+
+/**
  * Driver-submitted rating of a rider after a completed trip.
  */
 export const rateRiderSchema = z.object({

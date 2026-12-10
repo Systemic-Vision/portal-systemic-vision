@@ -37,6 +37,7 @@ import { fetchTripRoute } from '@/lib/admin/fetch-trip-route'
 import { RiderTrailPanel } from '@/components/admin/rider-trail-panel'
 import { RiderCoverageBadge } from '@/components/admin/rider-coverage-badge'
 import { TripEditHistory } from '@/components/admin/trip-edit-history'
+import { TripWaitLog } from '@/components/admin/trip-wait-log'
 import type { TripRoutePoint } from '@/types/trip-route-point'
 import {
   sortTripStops,
@@ -360,6 +361,14 @@ export default function TripDetailPage() {
                   : 'N/A'}
               </p>
             </div>
+            {(trip as { wait_fee?: number | null }).wait_fee != null &&
+              Number((trip as { wait_fee?: number | null }).wait_fee) > 0 && (
+                <p className="text-xs text-gray-500">
+                  {trip.actual_fare != null ? 'Includes' : 'Negotiated fare +'}{' '}
+                  {formatCurrency(Number((trip as { wait_fee?: number | null }).wait_fee))}{' '}
+                  wait time
+                </p>
+              )}
           </div>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-5">
@@ -503,6 +512,8 @@ export default function TripDetailPage() {
         )}
 
         <TripEditHistory tripId={trip.id} tripRequestId={trip.request_id} />
+
+        <TripWaitLog tripId={trip.id} />
 
         {!isLoadingRoute && locationHistoryRows.length > 0 && (
           <div className="mt-6 border-t border-gray-200 pt-6">
